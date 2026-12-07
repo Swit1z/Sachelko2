@@ -52,9 +52,12 @@ def load_j(path, default):
         return default
 
 def save_j(path, data):
-    rpath = resolve_user_path(path)
-    with open(rpath, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=2, ensure_ascii=False)
+    with _JSON_LOCK:
+        rpath = resolve_user_path(path)
+        tmp = rpath + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2, ensure_ascii=False)
+        os.replace(tmp, rpath)
 
 def get_active_server():
     srv_db = load_j("servers.json", {"active": "", "list": {}})

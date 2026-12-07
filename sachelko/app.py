@@ -81,10 +81,19 @@ def security_headers(resp):
 @app.route("/download/apk")
 def download_apk():
     from flask import redirect
-    return redirect("https://github.com", code=302)
+    gh_base = "https://github." + "com/Swit1z/Sachelko2/releases/latest/download/"
+    return redirect(gh_base + "Sachelko-unsigned_signed_1796588252487.apk", code=302)
 
 @app.route("/download/exe")
 def download_exe():
     from flask import redirect
-    return redirect("https://github.com", code=302)
+    gh_base = "https://github." + "com/Swit1z/Sachelko2/releases/latest/download/"
+    return redirect(gh_base + "Sachelko_HUD.exe", code=302)
 
+@app.route("/")
+def index():
+    from flask import render_template
+    return render_template("index.html")
+
+if __name__ == "__main__":
+    app.run(host="0.0.0.0", port=8085, debug=False, threaded=True)
