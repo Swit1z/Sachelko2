@@ -1,0 +1,287 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="theme-color" content="#cd412b">
+<link rel="manifest" href="/manifest.json">
+<link rel="stylesheet" href="/static/style.css">
+<title>Rust Hub | Sachelko</title>
+</head>
+<body>
+
+<canvas id="emberCanvas"></canvas>
+
+<header>
+  <div class="fp-brand">
+    <div class="fp-logo-box">☢</div>
+    <h1>Sachelko <span style="color:#ce422b">HUD</span></h1>
+  </div>
+  <div class="badge" id="topOnline">RUST+ ONLINE</div>
+</header>
+
+<div class="fp-hero">
+  <div>
+    <div class="fp-hero-title">⚡ Тактический терминал клана</div>
+    <div class="fp-hero-sub">Авто-радар событий • Сканер ящиков (Alt+1) • Генетика (Alt+2)</div>
+  </div>
+  <div class="fp-radar" title="Радар Rust+ активен"></div>
+</div>
+
+
+<div id="p-srv" class="page active">
+  <div class="card">
+    <h2>🌐 Активный сервер (Мульти-Rust+)</h2>
+    <div style="display:flex;gap:6px">
+      <select id="srvSelect" class="inp" style="margin:0;flex:1" onchange="switchServer(this.value)"></select>
+      <button class="btn btn-sm btn-off" onclick="deleteServer()" title="Удалить сервер">🗑️</button>
+    </div>
+    <div class="muted" style="font-size:11px;margin-top:6px">Чтобы добавить новый сервер: зайдите на него в игре и нажмите <b>Esc → Rust+ → Привязать к серверу</b>.</div>
+  </div>
+
+  <div class="card">
+    <h2>📡 Состояние сервера и Тима</h2>
+    <div id="srvBox" class="muted">Загрузка...</div>
+    <div class="grid2" style="margin-top:10px;margin-bottom:0">
+      <button class="btn" onclick="loadServer()">🔄 Обновить</button>
+      <button id="muteBtn" class="btn btn-off" onclick="toggleMute()">🔊 Пинги: ВКЛ</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>🛰️ Ивенты на карте</h2>
+    <div id="evBox" class="muted">Проверка...</div>
+  </div>
+</div>
+
+<div id="p-map" class="page">
+  <div class="card">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+      <h2 style="margin:0">🗺️ Карта сервера</h2>
+      <label class="btn btn-sm btn-blue" style="cursor:pointer;margin:0">
+        📁 Файл
+        <input type="file" id="mapFileInp" accept="image/*" style="display:none" onchange="uploadMapFile(this.files[0])">
+      </label>
+    </div>
+    <div style="display:flex;gap:6px;margin-bottom:8px">
+      <input id="rmUrl" class="inp" style="margin:0;flex:1" placeholder="Ссылка RustMaps (https://rustmaps.com...)">
+      <button class="btn btn-sm btn-on" onclick="loadRustMapUrl()">ОК</button>
+    </div>
+    <div style="display:flex;gap:6px;margin-bottom:8px">
+      <input id="shopQ" class="inp" style="margin:0;flex:1" placeholder="Поиск в магазинах карты (калаш, гаражка, все)">
+      <button class="btn btn-sm btn-on" onclick="findInShops()">🏪 Найти</button>
+    </div>
+    <div id="shopOut" class="muted" style="font-size:12px;margin-bottom:8px"></div>
+    <div id="rmStatus" class="muted" style="font-size:12px;margin-bottom:8px"></div>
+    <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px">
+      <button id="btnL_spawns" class="btn btn-sm btn-off" onclick="toggleLayer('spawns')">🏖️ PlayerSpawns (Кепки)</button>
+      <button id="btnL_nodes" class="btn btn-sm btn-off" onclick="toggleLayer('nodes')">⛏️ Nodes (Руда)</button>
+      <button id="btnL_hemp" class="btn btn-sm btn-off" onclick="toggleLayer('hemp')">🌿 Hemp / Ягоды</button>
+      <button id="btnL_grid" class="btn btn-sm btn-on" onclick="toggleLayer('grid')">⊞ Сетка (Grid)</button>
+    </div>
+    <canvas id="tacCanvas" width="600" height="600" style="width:100%;border-radius:10px;border:1px solid #30363d;background:#0d1117"></canvas>
+    <div class="muted" style="font-size:11px;margin-top:6px">🟢 Тима | 🔴 Ивенты | 🎯 Враги (из разведки) | 🏪 Магазины | 🏖️ Пляжи | ⛏️ Снег/Скалы | 🌿 Лес/Луга</div>
+    <button class="btn" style="margin-top:8px" onclick="refreshTacMap()">🔄 Обновить позиции тимы и ивентов</button>
+  </div>
+</div>
+<div id="p-smart" class="page">
+  <div class="card">
+    <h2>🔌 Умный дом и Ящики</h2>
+    <div id="smartBox" class="muted">Загрузка...</div>
+    <div class="grid2" style="margin-top:10px">
+      <input id="devId" type="number" class="inp" style="margin:0" placeholder="Entity ID (цифры)">
+      <input id="devName" class="inp" style="margin:0" placeholder="Название (Турели/Шкаф)">
+    </div>
+    <div class="grid2">
+      <button class="btn btn-sm btn-on" onclick="addDevice('add_sw')">+ Переключатель</button>
+      <button class="btn btn-sm btn-blue" onclick="addDevice('add_mon')">+ Ящик / Шкаф</button>
+    </div>
+    <button class="btn" onclick="loadSmart()">🔄 Обновить устройства</button>
+  </div>
+  <div class="card">
+    <h2>📊 Общак фарма клана</h2>
+    <div id="farmTot" class="muted" style="margin-bottom:10px">Загрузка...</div>
+    <input id="fName" class="inp" placeholder="Ваш ник">
+    <div class="grid2">
+      <input id="fSul" type="number" class="inp" style="margin:0" placeholder="Сера">
+      <input id="fMet" type="number" class="inp" style="margin:0" placeholder="Металл">
+      <input id="fHqm" type="number" class="inp" style="margin:0" placeholder="МВК">
+      <input id="fScr" type="number" class="inp" style="margin:0" placeholder="Скрап">
+    </div>
+    <button class="btn btn-on" onclick="addFarm()">➕ Внести в общак</button>
+    <div id="farmTop" class="muted" style="margin-top:10px"></div>
+  </div>
+</div>
+
+<div id="p-genes" class="page">
+  <div class="card">
+    <h2>🧬 Скан генов (Alt+2 в игре)</h2>
+    <div id="genesBox" class="muted">Откройте клон в игре и нажмите Alt+2...</div>
+    <button class="btn btn-sm btn-off" style="margin-top:8px" onclick="resetWebGenes()">🗑️ Очистить базу генов</button>
+  </div>
+  <div class="card">
+    <h2>🌱 Калькулятор грядки 3×3</h2>
+    <textarea id="geneSeeds" class="inp" placeholder="Гены по 6 букв (GGGYYW, GGYYYH...)"></textarea>
+    <button class="btn btn-on" onclick="calcGenes()">🧪 Рассчитать грядку 3×3</button>
+    <div id="geneOut" class="muted" style="margin-top:12px;white-space:pre-line"></div>
+    <div id="geneGrid" class="planter"></div>
+  </div>
+  <div class="card">
+    <h2>🧪 Калькулятор Чистых (Pure) чаев</h2>
+    <div style="display:flex;gap:6px;margin-bottom:8px">
+      <input id="teaCnt" type="number" class="inp" style="margin:0" value="2" placeholder="Кол-во Pure чаев">
+      <button class="btn btn-sm btn-on" onclick="calcTea()">Посчитать ягоды</button>
+    </div>
+    <div id="teaOut" class="muted"></div>
+  </div>
+  <div class="card">
+    <h2>⚡ Электрика базы</h2>
+    <div class="grid2">
+      <input id="elTur" type="number" class="inp" style="margin:0" value="3" placeholder="Турели (10 rWm)">
+      <input id="elSam" type="number" class="inp" style="margin:0" value="0" placeholder="ПВО / SAM (25 rWm)">
+      <input id="elDrs" type="number" class="inp" style="margin:0" value="4" placeholder="Двери/Свитчи (1 rWm)">
+      <input id="elHtr" type="number" class="inp" style="margin:0" value="2" placeholder="Печи/Обогрев (3 rWm)">
+    </div>
+    <button class="btn btn-blue" onclick="calcElec()">⚡ Рассчитать схему</button>
+    <div id="elecOut" class="muted" style="margin-top:10px"></div>
+  </div>
+</div>
+<div id="p-raid" class="page">
+  <div class="card">
+    <h2>💣 Планировщик рейда (Как в боте)</h2>
+    <div style="font-size:12px;color:#8b98a5;margin-bottom:6px">📦 Ваш арсенал (в наличии):</div>
+    <div class="grid2" style="margin-bottom:8px">
+      <input id="haveC4" type="number" class="inp" style="margin:0" placeholder="C4 в наличии">
+      <input id="haveRockets" type="number" class="inp" style="margin:0" placeholder="Ракеты в наличии">
+      <input id="haveSatchels" type="number" class="inp" style="margin:0" placeholder="Сачели в наличии">
+      <input id="haveSulfur" type="number" class="inp" style="margin:0" placeholder="Свободная сера">
+    </div>
+    <div class="grid2" style="margin-bottom:8px">
+      <button id="comboBtn" class="btn btn-sm btn-on" onclick="toggleCombo()">⚡ Комбо: ВКЛ</button>
+      <button class="btn btn-sm btn-blue" onclick="fillFromBoxes()">📦 Из ящиков</button>
+    </div>
+    <div style="display:flex;gap:6px;margin-bottom:8px">
+      <select id="raidSel" class="inp" style="margin:0;flex:2"></select>
+      <input id="raidCnt" type="number" class="inp" style="margin:0;flex:1" value="1" min="1">
+    </div>
+    <div class="grid2">
+      <button class="btn btn-sm btn-on" onclick="addRaidTarget()">+ Цель</button>
+      <button class="btn btn-sm btn-off" onclick="clearRaid()">Сброс</button>
+    </div>
+    <div id="raidList" class="muted" style="margin-bottom:8px">Цели не выбраны.</div>
+    <div id="raidTotal" class="muted"></div>
+  </div>
+
+  <div class="card">
+    <h2>🏭 Крафт взрывчатки</h2>
+    <div style="display:flex;gap:6px;margin-bottom:8px">
+      <select id="craftSel" class="inp" style="margin:0;flex:2" onchange="calcCraft()">
+        <option value="c4">C4 (Сишка)</option>
+        <option value="rocket">Ракета</option>
+        <option value="satchel">Сачель</option>
+        <option value="explo">Разрывные 5.56</option>
+      </select>
+      <input id="craftQty" type="number" class="inp" style="margin:0;flex:1" value="1" min="1" oninput="calcCraft()">
+    </div>
+    <div id="craftOut" class="muted">Введите количество взрывчатки для расчета ресурсов.</div>
+  </div>
+
+  <div class="card">
+    <h2>♻️ Переработчик (РТ и Сейв-зона)</h2>
+    <div style="display:flex;gap:6px;margin-bottom:8px">
+      <select id="recSel" class="inp" style="margin:0;flex:2" onchange="calcRec()">
+        <option value="tech">Микросхемы</option>
+        <option value="cctv">Камеры CCTV</option>
+        <option value="laptop">Ноутбук</option>
+        <option value="pipe">Трубы</option>
+        <option value="spring">Пружины</option>
+        <option value="gear">Шестеренки</option>
+        <option value="smg">Корпус СМГ</option>
+        <option value="rifle">Корпус винтовки</option>
+      </select>
+      <input id="recQty" type="number" class="inp" style="margin:0;flex:1" value="1" min="1" oninput="calcRec()">
+    </div>
+    <div id="recOut" class="muted">Введите компоненты на переработку.</div>
+  </div>
+
+  <div class="card">
+    <h2>⛏️ Eco-рейд (Мягкая сторона / Soft Side)</h2>
+    <select id="ecoSel" class="inp" onchange="calcEco()">
+      <option value="stone_wall">Каменная стена</option>
+      <option value="metal_wall">Железная стена</option>
+      <option value="hqm_wall">МВК стена</option>
+      <option value="wood_wall">Деревянная стена</option>
+      <option value="tc">Шкаф TC</option>
+    </select>
+    <div id="ecoOut" class="muted"></div>
+  </div>
+
+  <div class="card">
+    <h2>💰 Цена товара в торговый автомат</h2>
+    <input id="priceQ" class="inp" placeholder="Например: калаш, гаражка, бур, микруха">
+    <button class="btn" onclick="calcPrice()">Рассчитать цену</button>
+    <div id="priceOut" class="muted" style="margin-top:8px"></div>
+  </div>
+</div>
+<div id="p-ai" class="page">
+  <div class="card">
+    <h2>🎯 Разведка: Дома и Враги (Steam)</h2>
+    <div class="grid2" style="margin-bottom:8px">
+      <input id="tSq" class="inp" style="margin:0" placeholder="Квадрат (напр. L14)">
+      <input id="tOwn" class="inp" style="margin:0" placeholder="Клан / Ник владельца">
+      <input id="tCost" class="inp" style="margin:0" placeholder="Взрыв (напр. 12 C4)">
+      <input id="tNote" class="inp" style="margin:0" placeholder="Заметка (МВК бункер)">
+    </div>
+    <button class="btn btn-sm" style="margin-bottom:8px;width:100%" onclick="addTarget()">🏠 Добавить дом в разведку</button>
+    <div style="display:flex;gap:6px;margin-bottom:8px">
+      <input id="enSid" class="inp" style="margin:0;flex:1" placeholder="SteamID64 или ссылка на профиль">
+      <button class="btn btn-sm btn-on" onclick="addEnemy()">+ SteamID врага</button>
+      <button class="btn btn-sm btn-blue" onclick="checkEnemies()">🔄 Проверить Steam</button>
+    </div>
+    <div id="intelOut" class="muted">Загрузка...</div>
+  </div>
+  <div class="card">
+    <h2>🎥 Коды камер (CCTV) и ⌨️ Бинды F1</h2>
+    <select id="cctvSel" class="inp" onchange="showCctv()">
+      <option value="oil">🛢️ Нефтяные вышки (Пейджеры 4768 / 4765)</option>
+      <option value="cargo">🚢 Карго и Паром</option>
+      <option value="mil">🚀 Космодром, Аэропорт, Туннели</option>
+      <option value="labs">🌊 Подводные лабы и Шахты</option>
+      <option value="town">🏙️ Город, Бандиты и Купол</option>
+      <option value="binds">⌨️ Боевые бинды консоли F1</option>
+    </select>
+    <div id="cctvOut" class="codebox"></div>
+  </div>
+  <div class="card">
+    <h2>📖 База предметов и 🧠 ИИ-Советник</h2>
+    <input id="itemQ" class="inp" placeholder="Поиск предмета (шмлг, сомги, берда)..." oninput="searchItems()">
+    <div id="itemsOut" class="muted" style="margin-bottom:10px"></div>
+    <input id="aiQ" class="inp" placeholder="Вопрос ИИ по рейду, базе или фарму">
+    <button class="btn" onclick="askAi()">Спросить ИИ</button>
+    <div id="aiOut" class="muted" style="margin-top:8px;white-space:pre-line"></div>
+  </div>
+</div>
+
+<nav>
+  <button class="active" onclick="tab('srv',this)"><span>📡</span>Сервер</button>
+  <button id="navMapBtn" onclick="tab('map',this)"><span>🗺️</span>Карта</button>
+  <button onclick="tab('smart',this)"><span>🔌</span>База</button>
+  <button onclick="tab('genes',this)"><span>🧬</span>Гены</button>
+  <button onclick="tab('raid',this)"><span>💣</span>Рейд</button>
+  <button onclick="tab('ai',this)"><span>🎯</span>Инфо</button>
+</nav>
+
+<script src="/static/app.js"></script>
+<script>
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('/sw.js').catch(()=>{});
+}
+</script>
+<script>
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('/sw.js').catch(()=>{});
+}
+</script>
+
+</body>
+</html>

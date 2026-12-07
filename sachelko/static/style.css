@@ -1,0 +1,572 @@
+@import url('https://googleapis.com');
+
+:root {
+  --bg: #0b0b0c;
+  --fp-red: #ce422b;
+  --fp-red-bright: #ff5136;
+  --fp-orange: #f59e0b;
+  --fp-green: #5d8a3c;
+  --fp-green-bright: #7cb342;
+  --fp-blue: #2b7de9;
+  --card-bg: rgba(18, 19, 22, 0.88);
+  --border: rgba(255, 255, 255, 0.09);
+  --text: #f3f4f6;
+  --muted: #9ca3af;
+}
+
+* {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
+
+body {
+  margin: 0 auto;
+  padding: 74px 12px 96px;
+  max-width: 700px;
+  font-family: 'Inter', 'Segoe UI', sans-serif;
+  background-color: var(--bg);
+  background-image:
+    linear-gradient(180deg, rgba(11, 11, 12, 0.72) 0%, rgba(11, 11, 12, 0.94) 65%, #0b0b0c 100%),
+    radial-gradient(circle at 50% 0%, rgba(206, 66, 43, 0.35) 0%, transparent 60%),
+    url('/static/bg.gif');
+  background-size: cover;
+  background-position: center top;
+  background-attachment: fixed;
+  color: var(--text);
+  overflow-x: hidden;
+}
+
+/* Живой слой искр в стиле промо-страниц Facepunch */
+#emberCanvas {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 0;
+  opacity: 0.75;
+}
+
+/* Верхняя панель Facepunch */
+header {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 62px;
+  max-width: 700px;
+  margin: 0 auto;
+  z-index: 100;
+  background: rgba(14, 15, 17, 0.92);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border-bottom: 2px solid var(--fp-red);
+  box-shadow: 0 6px 28px rgba(0, 0, 0, 0.75);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 16px;
+}
+
+.fp-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.fp-logo-box {
+  width: 34px;
+  height: 34px;
+  background: var(--fp-red);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: 'Chakra Petch', sans-serif;
+  font-weight: 700;
+  font-size: 18px;
+  color: #fff;
+  clip-path: polygon(12% 0, 100% 0, 100% 88%, 88% 100%, 0 100%, 0 12%);
+  box-shadow: 0 0 16px rgba(206, 66, 43, 0.65);
+  animation: pulseLogo 2.8s infinite ease-in-out;
+}
+
+@keyframes pulseLogo {
+  0%, 100% { box-shadow: 0 0 12px rgba(206, 66, 43, 0.5); }
+  50% { box-shadow: 0 0 24px rgba(255, 81, 54, 0.95); }
+}
+
+header h1 {
+  margin: 0;
+  font-family: 'Chakra Petch', sans-serif;
+  font-size: 19px;
+  font-weight: 700;
+  letter-spacing: 1.2px;
+  text-transform: uppercase;
+  color: #ffffff;
+}
+
+.badge {
+  background: rgba(206, 66, 43, 0.2);
+  border: 1px solid var(--fp-red);
+  color: #ff9d8d;
+  font-family: 'Chakra Petch', sans-serif;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  padding: 5px 11px;
+  clip-path: polygon(8px 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%, 0 8px);
+  max-width: 180px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Вкладки */
+.page {
+  display: none;
+  position: relative;
+  z-index: 1;
+  animation: fpSlideIn 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.page.active {
+  display: block;
+}
+
+@keyframes fpSlideIn {
+  from { opacity: 0; transform: translateY(10px) scale(0.99); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+/* Живой промо-баннер в духе Facepunch */
+.fp-hero {
+  position: relative;
+  border-radius: 4px;
+  overflow: hidden;
+  margin-bottom: 14px;
+  border: 1px solid rgba(206, 66, 43, 0.45);
+  background: linear-gradient(125deg, #1b1110 0%, #2a1410 45%, #121418 100%);
+  padding: 14px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  clip-path: polygon(0 0, calc(100% - 14px) 0, 100% 14px, 100% 100%, 14px 100%, 0 calc(100% - 14px));
+}
+
+.fp-hero::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: -100%;
+  width: 60%;
+  height: 100%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.06), transparent);
+  animation: heroSweep 4.5s infinite linear;
+}
+
+@keyframes heroSweep {
+  0% { left: -100%; }
+  100% { left: 200%; }
+}
+
+.fp-hero-title {
+  font-family: 'Chakra Petch', sans-serif;
+  font-size: 15px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.8px;
+  color: #fff;
+}
+
+.fp-hero-sub {
+  font-size: 11px;
+  color: #cbd5e1;
+  margin-top: 2px;
+}
+
+.fp-radar {
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(206, 66, 43, 0.7);
+  background: radial-gradient(circle, rgba(206, 66, 43, 0.25) 0%, transparent 70%);
+  position: relative;
+  flex-shrink: 0;
+  overflow: hidden;
+}
+
+.fp-radar::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: conic-gradient(from 0deg, rgba(255, 81, 54, 0.65) 0deg, transparent 85deg);
+  animation: radarSpin 2.4s linear infinite;
+}
+
+@keyframes radarSpin {
+  to { transform: rotate(360deg); }
+}
+
+/* Карточки Facepunch с фирменной полосой слева */
+.card {
+  background: var(--card-bg);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--fp-red);
+  border-radius: 4px;
+  padding: 15px;
+  margin-bottom: 14px;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
+  position: relative;
+}
+
+.card h2, .card h3 {
+  margin: 0 0 12px;
+  font-family: 'Chakra Petch', sans-serif;
+  font-size: 15px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.7px;
+  color: #ffffff;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.muted {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 8px 10px;
+  margin-bottom: 6px;
+  background: rgba(255, 255, 255, 0.035);
+  border-left: 2px solid rgba(255, 255, 255, 0.14);
+  font-size: 13px;
+}
+
+.row b {
+  color: #ffffff;
+  font-family: 'Chakra Petch', sans-serif;
+  letter-spacing: 0.3px;
+}
+
+/* Поля ввода */
+.inp, select.inp, textarea.inp {
+  width: 100%;
+  background: rgba(10, 11, 13, 0.9);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+  border-radius: 3px;
+  padding: 10px 12px;
+  font-size: 14px;
+  font-family: inherit;
+  margin-bottom: 9px;
+  outline: none;
+  transition: border-color 0.18s, box-shadow 0.18s;
+}
+
+textarea.inp {
+  min-height: 76px;
+  font-family: 'Consolas', monospace;
+}
+
+.inp:focus {
+  border-color: var(--fp-red-bright);
+  box-shadow: 0 0 0 2px rgba(206, 66, 43, 0.3);
+}
+
+.grid2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-bottom: 9px;
+}
+
+/* Кнопки со скошенным углом Facepunch */
+.btn {
+  width: 100%;
+  border: none;
+  padding: 11px 14px;
+  font-family: 'Chakra Petch', sans-serif;
+  font-size: 13px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.8px;
+  color: #ffffff;
+  background: linear-gradient(135deg, var(--fp-red) 0%, #9e2a17 100%);
+  clip-path: polygon(0 0, calc(100% - 9px) 0, 100% 9px, 100% 100%, 9px 100%, 0 calc(100% - 9px));
+  cursor: pointer;
+  transition: transform 0.12s, filter 0.15s;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.btn:hover {
+  filter: brightness(1.14);
+}
+
+.btn:active {
+  transform: scale(0.97);
+}
+
+.btn-sm {
+  width: auto;
+  padding: 8px 12px;
+  font-size: 11px;
+}
+
+.btn-on {
+  background: linear-gradient(135deg, var(--fp-green-bright) 0%, var(--fp-green) 100%);
+}
+
+.btn-blue {
+  background: linear-gradient(135deg, var(--fp-blue) 0%, #1a56ad 100%);
+}
+
+.btn-off {
+  background: rgba(255, 255, 255, 0.09);
+  color: #d1d5db;
+}
+
+/* Грядка 3x3 */
+.planter {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.pcell {
+  background: rgba(12, 13, 16, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  padding: 12px 6px;
+  text-align: center;
+  font-family: 'Chakra Petch', monospace;
+  font-size: 13px;
+  font-weight: 700;
+  color: #e5e7eb;
+  clip-path: polygon(6px 0, 100% 0, 100% calc(100% - 6px), calc(100% - 6px) 100%, 0 100%, 0 6px);
+}
+
+.pcell.center {
+  background: linear-gradient(135deg, rgba(124, 179, 66, 0.25), rgba(93, 138, 60, 0.15));
+  border: 1.5px solid var(--fp-green-bright);
+  color: #bef264;
+  box-shadow: 0 0 18px rgba(124, 179, 66, 0.25);
+}
+
+.codebox {
+  background: #08080a;
+  border: 1px solid rgba(206, 66, 43, 0.3);
+  padding: 11px;
+  font-family: 'Consolas', monospace;
+  font-size: 12px;
+  color: #93c5fd;
+  white-space: pre-wrap;
+  line-height: 1.55;
+}
+
+/* Нижняя панель навигации Facepunch */
+nav {
+  position: fixed;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  max-width: 700px;
+  margin: 0 auto;
+  height: 68px;
+  z-index: 100;
+  background: rgba(13, 14, 16, 0.96);
+  backdrop-filter: blur(18px);
+  border-top: 2px solid rgba(206, 66, 43, 0.5);
+  box-shadow: 0 -8px 28px rgba(0, 0, 0, 0.8);
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+}
+
+nav button {
+  background: transparent;
+  border: none;
+  border-top: 3px solid transparent;
+  color: var(--muted);
+  font-family: 'Chakra Petch', sans-serif;
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  cursor: pointer;
+  transition: all 0.16s ease;
+}
+
+nav button span {
+  font-size: 18px;
+  line-height: 1;
+}
+
+nav button.active {
+  border-top-color: var(--fp-red-bright);
+  background: linear-gradient(180deg, rgba(206, 66, 43, 0.25) 0%, transparent 100%);
+  color: #ffffff;
+}
+
+
+/* === DESKTOP ADAPTIVE LAYOUT (>= 900px) === */
+@media (min-width: 900px) {
+  body {
+    padding-left: 230px !important;
+    padding-bottom: 24px !important;
+    max-width: 100% !important;
+    margin: 0 !important;
+  }
+  header {
+    padding: 14px 28px !important;
+    border-bottom: 1px solid #26262c;
+    max-width: 100% !important;
+  }
+  .fp-hero {
+    margin: 16px 28px !important;
+    padding: 18px 24px !important;
+    max-width: calc(100% - 56px) !important;
+  }
+  nav {
+    position: fixed !important;
+    top: 0 !important;
+    left: 0 !important;
+    right: auto !important;
+    bottom: 0 !important;
+    transform: none !important;
+    width: 230px !important;
+    max-width: 230px !important;
+    height: 100vh !important;
+    display: flex !important;
+    grid-template-columns: none !important;
+    flex-direction: column !important;
+    justify-content: flex-start !important;
+    align-items: stretch !important;
+    padding: 84px 12px 16px 12px !important;
+    gap: 8px !important;
+    border-top: none !important;
+    border-right: 1px solid #26262c !important;
+    border-radius: 0 !important;
+    background: #101014 !important;
+    z-index: 900 !important;
+  }
+  nav button {
+    flex: 0 0 auto !important;
+    width: 100% !important;
+    flex-direction: row !important;
+    justify-content: flex-start !important;
+    gap: 12px !important;
+    padding: 12px 16px !important;
+    font-size: 14px !important;
+    border-radius: 10px !important;
+    text-align: left !important;
+  }
+  nav button span {
+    font-size: 18px !important;
+    margin-bottom: 0 !important;
+  }
+  .page.active {
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 18px !important;
+    padding: 0 28px 28px 28px !important;
+    max-width: 100% !important;
+    align-items: start !important;
+  }
+  .page.active > .card {
+    margin: 0 !important;
+    height: 100%;
+  }
+  #p-map.active > .card:first-child {
+    grid-column: span 2;
+  }
+  #userBar {
+    padding: 8px 28px !important;
+  }
+}
+
+
+@media (min-width: 900px) {
+  #p-map.active {
+    display: grid !important;
+    grid-template-columns: minmax(480px, 560px) minmax(360px, 1fr) !important;
+    gap: 16px !important;
+    align-items: start !important;
+  }
+  #p-map.active > .card {
+    padding: 12px 14px !important;
+  }
+  #p-map.active #tacCanvas {
+    width: 500px !important;
+    height: 500px !important;
+    max-width: 100% !important;
+    aspect-ratio: 1 / 1 !important;
+    margin: 0 auto !important;
+    display: block !important;
+  }
+}
+
+
+@media (min-width: 850px) {
+  #p-map.active {
+    display: grid !important;
+    grid-template-columns: minmax(420px, 1fr) 370px !important;
+    gap: 14px !important;
+    align-items: start !important;
+  }
+  #p-map.active > .card {
+    grid-column: auto !important;
+    margin: 0 !important;
+    padding: 12px !important;
+  }
+  #p-map.active #tacCanvas {
+    width: 100% !important;
+    max-width: 470px !important;
+    height: auto !important;
+    aspect-ratio: 1 / 1 !important;
+    margin: 0 auto !important;
+    display: block !important;
+  }
+}
+
+
+@media (max-width: 849px) {
+  nav {
+    display: grid !important;
+    grid-template-columns: repeat(7, 1fr) !important;
+    padding: 4px 2px !important;
+  }
+  nav button {
+    font-size: 9px !important;
+    padding: 4px 1px !important;
+    min-width: 0 !important;
+    overflow: hidden !important;
+    text-overflow: ellipsis !important;
+  }
+  nav button span {
+    font-size: 15px !important;
+    margin-bottom: 1px !important;
+  }
+}
+
+
+@media (min-width: 850px) {
+  header {
+    padding-left: 215px !important;
+  }
+}
