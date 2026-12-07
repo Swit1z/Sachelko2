@@ -1,40 +1,15 @@
-# ==========================================
-# Секретные ключи и конфиги привязки Rust+
-# ==========================================
+__pycache__/
+*.pyc
+build/
+dist/
+releases/
+users/
+*.log
+owner_pin.txt
+user_tokens.json
+session.json
 rustplus.config.json
 server_pair.json
-ai_config.json
-.env
-*.env
-
-# ==========================================
-# Динамические базы данных клана и кэш
-# ==========================================
-alarms.json
-smart.json
+local_server.json
+servers.json
 intel.json
-farm.json
-live_state.json
-
-# ==========================================
-# Генерируемые медиа и временные файлы
-# ==========================================
-siren.wav
-map.jpg
-*.log
-
-# ==========================================
-# Стандартные файлы Python и IDE
-# ==========================================
-__pycache__/
-*.py[cod]
-*$py.class
-*.so
-.Python
-venv/
-env/
-.venv/
-.idea/
-.vscode/
-.DS_Store
-Thumbs.db
