@@ -74,6 +74,8 @@ def security_shield():
 @app.after_request
 def security_headers(resp):
     resp.headers["X-Content-Type-Options"] = "nosniff"
+    if "text/html" in resp.headers.get("Content-Type", ""):
+        resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
     return resp
 
 @app.route("/download/apk")

@@ -1,3 +1,5 @@
+import threading as _thr
+_JSON_LOCK = _thr.RLock()
 import os
 import io
 import json

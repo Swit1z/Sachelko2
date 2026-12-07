@@ -55,17 +55,47 @@ class UserPairListener(FCMListener):
         except Exception:
             pass
 
-def start_user_listener(uid, cfg):
-    if uid in USER_LISTENERS or not cfg.get("rustplus_auth_token"):
+def ensure_global_fcm_listener(cfg=None):
+    if "GLOBAL_BRIDGE" in USER_LISTENERS:
         return
+    if cfg is None and os.path.exists("rustplus.config.json"):
+        try:
+            cfg = json.load(open("rustplus.config.json", encoding="utf-8"))
+        except Exception:
+            cfg = None
+    if not cfg or not cfg.get("fcm_credentials"):
+        return
+    class MultiUserCatcher(FCMListener):
+        def on_notification(self, obj, notification, data_message):
+            try:
+                raw_d = getattr(data_message, "data", {}) or {}
+                b = raw_d.get("body") or (notification.get("body") if isinstance(notification, dict) else "")
+                if isinstance(b, str) and b.startswith("{"):
+                    data = json.loads(b)
+                    if data.get("type") == "server" and data.get("playerToken"):
+                        target_uid = str(data.get("playerId") or "")
+                        if target_uid:
+                            set_user_ctx(target_uid)
+                            save_j("server_pair.json", data)
+                            srv_db = load_j("servers.json", {"active": "", "list": {}})
+                            sk = str(data.get("id") or f"{data.get('ip')}:{data.get('port')}")
+                            srv_db["list"][sk] = data
+                            srv_db["active"] = sk
+                            save_j("servers.json", srv_db)
+            except Exception:
+                pass
     try:
-        lst = UserPairListener(cfg, uid)
-        threading.Thread(target=lst.start, daemon=True).start()
-        USER_LISTENERS[uid] = lst
+        lst = MultiUserCatcher(cfg)
+        lst.start(daemon=True)
+        USER_LISTENERS["GLOBAL_BRIDGE"] = lst
     except Exception:
         pass
 
+def start_user_listener(uid, cfg):
+    ensure_global_fcm_listener(cfg)
+
 def init_auth(app):
+    ensure_global_fcm_listener()
     app.secret_key = get_owner_pin() + "_sachelko_sec_2026"
 
     @app.before_request
@@ -175,7 +205,7 @@ def init_auth(app):
     def api_rustplus_pair_bridge():
         uid = get_user_ctx()
         if not uid:
-            return jsonify({"ok": False, "err": "Auth required"}), 401
+            return jsonify({"ok": False, "err": "Auth required (re-login via Steam)"}), 401
         body = request.get_json(force=True)
         rp_tok = str(body.get("rp_token", "")).strip()
         if not os.path.exists("rustplus.config.json"):
@@ -183,7 +213,7 @@ def init_auth(app):
         cfg = json.load(open("rustplus.config.json", encoding="utf-8"))
         expo_tok = cfg.get("expo_push_token", "")
         if not rp_tok:
-            return jsonify({"ok": False, "err": "No Facepunch token captured. Login via Steam in Rust+ popup."})
+            return jsonify({"ok": False, "err": "No Facepunch token captured"})
         if expo_tok:
             try:
                 fp_url = "https://companion-rust." + "facepunch." + "com/api/push/register"
@@ -197,28 +227,7 @@ def init_auth(app):
                 save_j("rp_token.json", {"rp_token": rp_tok, "ts": time.time()})
             except Exception as e:
                 return jsonify({"ok": False, "err": f"Facepunch push error: {e}"})
-        if "GLOBAL_BRIDGE" not in USER_LISTENERS:
-            class MultiUserCatcher(FCMListener):
-                def on_notification(self, obj, notification, data_message):
-                    try:
-                        raw_d = getattr(data_message, "data", {}) or {}
-                        b = raw_d.get("body") or (notification.get("body") if isinstance(notification, dict) else "")
-                        if isinstance(b, str) and b.startswith("{"):
-                            data = json.loads(b)
-                            if data.get("type") == "server" and data.get("playerToken"):
-                                target_uid = str(data.get("playerId") or uid)
-                                set_user_ctx(target_uid)
-                                save_j("server_pair.json", data)
-                                srv_db = load_j("servers.json", {"active": "", "list": {}})
-                                sk = str(data.get("id") or f"{data.get('ip')}:{data.get('port')}")
-                                srv_db["list"][sk] = data
-                                srv_db["active"] = sk
-                                save_j("servers.json", srv_db)
-                    except Exception:
-                        pass
-            lst = MultiUserCatcher(cfg)
-            lst.start(daemon=True)
-            USER_LISTENERS["GLOBAL_BRIDGE"] = lst
+        ensure_global_fcm_listener(cfg)
         return jsonify({"ok": True})
 
     @app.route("/api/pair_script")

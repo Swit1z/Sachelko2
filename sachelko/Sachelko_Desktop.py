@@ -22,6 +22,12 @@ try:
 except Exception:
     pass
 
+import ctypes
+try:
+    ctypes.windll.shcore.SetProcessDpiAwareness(1)
+except Exception:
+    try: ctypes.windll.user32.SetProcessDPIAware()
+    except Exception: pass
 import os, sys, re, json, time, asyncio, threading, subprocess, urllib.request, urllib.parse
 from http.server import HTTPServer, BaseHTTPRequestHandler
 import webview
@@ -36,19 +42,47 @@ try:
 except Exception:
     sc = None
 
+def get_effective_token():
+    global CURRENT_TOKEN
+    if CURRENT_TOKEN:
+        return CURRENT_TOKEN
+    if os.path.exists("session.json"):
+        try:
+            t = json.load(open("session.json", encoding="utf-8")).get("token", "")
+            if t:
+                CURRENT_TOKEN = t
+                return t
+        except Exception:
+            pass
+    try:
+        t = window.evaluate_js("localStorage.getItem('sachelko_tok') || ''")
+        if t:
+            CURRENT_TOKEN = str(t)
+            return CURRENT_TOKEN
+    except Exception:
+        pass
+    return ""
+
 def push_to_hub(path, payload):
-    if not CURRENT_TOKEN:
-        return None
+    tok = get_effective_token()
+    if not tok:
+        return {"ok": False, "err": "No auth token in desktop app (click Steam Login)"}
     try:
         req = urllib.request.Request(
             HUB_URL + path,
             data=json.dumps(payload).encode("utf-8"),
-            headers={"Content-Type": "application/json", "User-Agent": "SachelkoDesktop/1.0", "X-Auth-Token": CURRENT_TOKEN}
+            headers={"Content-Type": "application/json", "User-Agent": "SachelkoDesktop/1.0", "X-Auth-Token": tok}
         )
-        with urllib.request.urlopen(req, timeout=8) as r:
+        with urllib.request.urlopen(req, timeout=12) as r:
             return json.loads(r.read().decode("utf-8"))
-    except Exception:
-        return None
+    except urllib.error.HTTPError as he:
+        try:
+            body_err = he.read().decode("utf-8", errors="ignore")
+            return json.loads(body_err)
+        except Exception:
+            return {"ok": False, "err": f"HTTP {he.code}: {he.reason}"}
+    except Exception as e:
+        return {"ok": False, "err": f"Net error: {e}"}
 
 def notify_ui(text):
     try:
@@ -56,17 +90,36 @@ def notify_ui(text):
     except Exception:
         pass
 
+def server_sync_worker():
+    global ACTIVE_SERVER
+    while True:
+        time.sleep(15)
+        try:
+            tok = get_effective_token()
+            if not tok:
+                continue
+            r_srv = urllib.request.Request(HUB_URL + "/api/servers", headers={"X-Auth-Token": tok, "User-Agent": "SachelkoDesktop/1.0"})
+            j_srv = json.loads(urllib.request.urlopen(r_srv, timeout=6).read().decode("utf-8"))
+            act_k = j_srv.get("active", "")
+            if act_k and act_k in j_srv.get("list", {}):
+                srv_obj = j_srv["list"][act_k]
+                if not ACTIVE_SERVER or str(ACTIVE_SERVER.get("id")) != str(srv_obj.get("id")):
+                    ACTIVE_SERVER = srv_obj
+                    json.dump(ACTIVE_SERVER, open("local_server.json", "w", encoding="utf-8"))
+        except Exception:
+            pass
+
 def rustplus_chat_worker():
     global ACTIVE_SERVER
     while True:
         time.sleep(3)
-        if not ACTIVE_SERVER or not os.path.exists("rustplus.config.json"):
+        if not ACTIVE_SERVER:
             continue
         srv = dict(ACTIVE_SERVER)
         try:
-            import rustplus
+            from rustplus.rust_api import RustSocket
             async def listen_loop():
-                sock = rustplus.RustSocket(srv["ip"], int(srv["port"]), int(srv["playerId"]), int(srv["playerToken"]))
+                sock = RustSocket(srv["ip"], int(srv["port"]), int(srv["playerId"]), int(srv["playerToken"]))
                 await sock.connect()
                 @sock.chat_event
                 async def on_chat(event):
@@ -91,8 +144,11 @@ def rustplus_chat_worker():
                         if os.path.exists("genes.json"):
                             gd = json.load(open("genes.json", encoding="utf-8"))
                             await sock.send_team_message(f"[HUD] Лучший клон: {gd.get('best_child','-')} ({' + '.join(gd.get('parents',[]))})")
-                while ACTIVE_SERVER and ACTIVE_SERVER.get("ip") == srv["ip"]:
+                for _ in range(30):
+                    if not ACTIVE_SERVER or ACTIVE_SERVER.get("ip") != srv["ip"]: break
                     await asyncio.sleep(2)
+                try: await sock.disconnect()
+                except Exception: pass
                 await sock.disconnect()
             asyncio.run(listen_loop())
         except Exception:
@@ -226,6 +282,22 @@ class DesktopApi:
                             time.sleep(1.5)
                             if res and res.get("ok"):
                                 set_pair_msg("\u23f3 \u0413\u043e\u0442\u043e\u0432\u043e! \u0417\u0430\u0439\u0434\u0438\u0442\u0435 \u0432 Rust -> Esc -> Rust+ -> \u041f\u0440\u0438\u0432\u044f\u0437\u0430\u0442\u044c \u043a \u0441\u0435\u0440\u0432\u0435\u0440\u0443...")
+                                for _w in range(60):
+                                    time.sleep(2)
+                                    try:
+                                        tok = get_effective_token()
+                                        r_srv = urllib.request.Request(HUB_URL + "/api/servers", headers={"X-Auth-Token": tok, "User-Agent": "SachelkoDesktop/1.0"})
+                                        j_srv = json.loads(urllib.request.urlopen(r_srv, timeout=6).read().decode("utf-8"))
+                                        act_k = j_srv.get("active", "")
+                                        if act_k and act_k in j_srv.get("list", {}):
+                                            global ACTIVE_SERVER
+                                            ACTIVE_SERVER = j_srv["list"][act_k]
+                                            json.dump(ACTIVE_SERVER, open("local_server.json", "w", encoding="utf-8"))
+                                            set_pair_msg(f"\u2705 \u0421\u0435\u0440\u0432\u0435\u0440 {ACTIVE_SERVER.get('name', act_k)} \u0443\u0441\u043f\u0435\u0448\u043d\u043e \u043f\u0440\u0438\u0432\u044f\u0437\u0430\u043d!")
+                                            window.evaluate_js("if(typeof loadServers==='function') loadServers();")
+                                            break
+                                    except Exception:
+                                        pass
                             else:
                                 err_txt = (res or {}).get("err", "Bridge error")
                                 set_pair_msg(f"\u26a0\ufe0f {err_txt}")
@@ -252,6 +324,7 @@ if __name__ == "__main__":
     threading.Thread(target=start_local_cb, daemon=True).start()
     threading.Thread(target=hotkey_worker, daemon=True).start()
     threading.Thread(target=rustplus_chat_worker, daemon=True).start()
+    threading.Thread(target=server_sync_worker, daemon=True).start()
 
     api = DesktopApi()
     start_url = f"{HUB_URL}/?v={int(time.time())}"
