@@ -56,7 +56,8 @@ class UserPairListener(FCMListener):
             pass
 
 def ensure_global_fcm_listener(cfg=None):
-    if "GLOBAL_BRIDGE" in USER_LISTENERS:
+    old_lst = USER_LISTENERS.get("GLOBAL_BRIDGE")
+    if old_lst and getattr(old_lst, "thread", None) and old_lst.thread.is_alive():
         return
     if cfg is None and os.path.exists("rustplus.config.json"):
         try:
