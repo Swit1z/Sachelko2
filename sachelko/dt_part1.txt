@@ -1,0 +1,84 @@
+﻿window.drawTacMap = function(passedMc){
+  bindTacCanvasEvents();
+  const raw = passedMc || window.mapCache || (typeof mapCache !== 'undefined' ? mapCache : null);
+  if(!raw) return;
+  const mc = raw.data ? raw.data : raw;
+  if(!mc || !mc.img) return;
+  const cv = document.getElementById('tacCanvas');
+  if(!cv) return;
+  const ctx = cv.getContext('2d');
+  const img = new Image();
+  img.onload = () => {
+    ctx.save();
+    ctx.clearRect(0, 0, 600, 600);
+    ctx.translate(rmState.panX, rmState.panY);
+    ctx.scale(rmState.zoom, rmState.zoom);
+    ctx.drawImage(img, 0, 0, 600, 600);
+
+    const msize = mc.size || 4200, pxPerMeter = 600 / msize;
+    let cWater=0, cSand=0, cSnow=0, cForest=0, cJungle=0, cTundra=0;
+
+    try {
+      const idata = ctx.getImageData(0, 0, 600, 600), d = idata.data;
+      const orig = new Uint8ClampedArray(d);
+      const water = new Uint8Array(360000);
+      for(let p = 0; p < 360000; p++){
+        const i = p * 4, r = orig[i], g = orig[i+1], b = orig[i+2];
+        if(b > r + 14 && b > g + 4 && b > 52) water[p] = 1;
+      }
+
+      const distToLand = new Float32Array(360000), distToWater = new Float32Array(360000);
+      distToLand.fill(9999); distToWater.fill(9999);
+      for(let p = 0; p < 360000; p++){ if(water[p]) distToWater[p] = 0; else distToLand[p] = 0; }
+      for(let y = 1; y < 599; y++){
+        for(let x = 1; x < 599; x++){
+          const p = y * 600 + x;
+          distToLand[p] = Math.min(distToLand[p], distToLand[p-1]+1, distToLand[p-600]+1, distToLand[p-601]+1.41);
+          distToWater[p] = Math.min(distToWater[p], distToWater[p-1]+1, distToWater[p-600]+1, distToWater[p-601]+1.41);
+        }
+      }
+      for(let y = 598; y > 0; y--){
+        for(let x = 598; x > 0; x--){
+          const p = y * 600 + x;
+          distToLand[p] = Math.min(distToLand[p], distToLand[p+1]+1, distToLand[p+600]+1, distToLand[p+601]+1.41);
+          distToWater[p] = Math.min(distToWater[p], distToWater[p+1]+1, distToWater[p+600]+1, distToWater[p+601]+1.41);
+        }
+      }
+
+      const needPixel = mapLayers.spawn || mapLayers.ore || mapLayers.hemp || mapLayers.animals || mapLayers.cargo || mapLayers.nobuild || mapLayers.tracks;
+      for(let y = 0; y < 600; y++){
+        for(let x = 0; x < 600; x++){
+          const p = y * 600 + x, i = p * 4;
+          const r = orig[i], g = orig[i+1], b = orig[i+2];
+          const isW = water[p] === 1;
+          const isSand = !isW && (r > 155 && g > 135 && b > 80 && b < 175 && (r - b) > 20);
+          const isSnow = !isW && (r > 188 && g > 188 && b > 192 && Math.abs(r - b) < 20);
+          const isJungle = !isW && (g > r + 18 && g > b + 22 && g < 125);
+          const isGrass = !isW && !isJungle && (g > r + 8 && g > b + 10 && g >= 75);
+          const isRoad = !isW && !isSnow && Math.abs(r - g) < 9 && Math.abs(g - b) < 9 && r > 78 && r < 142;
+
+          if(isW) cWater++; else if(isSnow) cSnow++; else if(isSand) cSand++; else if(isJungle) cJungle++; else if(isGrass) cForest++; else cTundra++;
+          if(!needPixel) continue;
+
+          if(mapLayers.cargo && isW){
+            const mOff = distToLand[p] / pxPerMeter;
+            if(mOff >= 185 && mOff <= 215 && ((x + y) % 12 < 7)){ d[i] = 56; d[i+1] = 189; d[i+2] = 248; }
+          }
+          if(isW) continue;
+
+          if(mapLayers.spawn && !isSnow && y > 180){
+            const mSea = distToWater[p] / pxPerMeter;
+            if(isSand && mSea >= 2 && mSea <= 32){ d[i] = 34; d[i+1] = 211; d[i+2] = 238; }
+          }
+          if(mapLayers.nobuild && isRoad){ d[i] = Math.min(255, r + 110); d[i+1] = Math.round(g * 0.4); d[i+2] = Math.round(b * 0.4); }
+          if(mapLayers.tracks && Math.abs(r - g) < 10 && Math.abs(g - b) < 10 && r >= 50 && r <= 76){ d[i] = 245; d[i+1] = 158; d[i+2] = 11; }
+          if(mapLayers.ore && x > 1 && x < 598 && y > 1 && y < 598){
+            const lum = (r + g + b) / 3;
+            const slope = Math.abs(lum - (orig[i+4]+orig[i+5]+orig[i+6])/3) + Math.abs(lum - (orig[i+2400]+orig[i+2401]+orig[i+2402])/3);
+            if(slope > 15 || (isSnow && slope > 9)){ d[i] = Math.min(255, Math.round(r * 0.65 + 110)); d[i+1] = Math.min(255, Math.round(g * 0.55 + 55)); d[i+2] = Math.round(b * 0.35); }
+          } else if(mapLayers.hemp && (isGrass || isJungle)){ d[i] = Math.round(r * 0.55); d[i+1] = Math.min(255, Math.round(g * 0.75 + 65)); d[i+2] = Math.round(b * 0.55); }
+          else if(mapLayers.animals && (isGrass || isTundra)){ d[i] = Math.min(255, Math.round(r * 0.75 + 65)); d[i+1] = Math.min(255, Math.round(g * 0.65 + 35)); d[i+2] = Math.round(b * 0.45); }
+        }
+      }
+      if(needPixel) ctx.putImageData(idata, 0, 0);
+    } catch(e) {}

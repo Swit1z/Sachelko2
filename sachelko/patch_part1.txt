@@ -1,0 +1,80 @@
+window.drawTacMap = function(passedMc){
+  bindTacCanvasEvents();
+  const raw = passedMc || window.mapCache || (typeof mapCache !== 'undefined' ? mapCache : null);
+  if(!raw) return;
+  const mc = raw.data ? raw.data : raw;
+  if(!mc || !mc.img) return;
+  const cv = document.getElementById('tacCanvas');
+  if(!cv) return;
+  const ctx = cv.getContext('2d');
+  const img = new Image();
+  img.onload = () => {
+    ctx.save();
+    ctx.clearRect(0, 0, 600, 600);
+    ctx.translate(rmState.panX, rmState.panY);
+    ctx.scale(rmState.zoom, rmState.zoom);
+    ctx.drawImage(img, 0, 0, 600, 600);
+
+    let cWater=0, cSand=0, cSnow=0, cForest=0, cJungle=0, cTundra=0;
+    try {
+      const idata = ctx.getImageData(0, 0, 600, 600), d = idata.data;
+      const orig = new Uint8ClampedArray(d);
+      const isWaterArr = new Uint8Array(360000);
+      for(let p = 0; p < 360000; p++){
+        const i = p * 4, r = orig[i], g = orig[i+1], b = orig[i+2];
+        if(b > r + 15 && b > g + 5 && b > 55) isWaterArr[p] = 1;
+      }
+
+      const needPixel = mapLayers.spawn || mapLayers.ore || mapLayers.hemp || mapLayers.animals || mapLayers.cargo || mapLayers.nobuild || mapLayers.tracks;
+      for(let y = 0; y < 600; y++){
+        for(let x = 0; x < 600; x++){
+          const p = y * 600 + x, i = p * 4;
+          const r = orig[i], g = orig[i+1], b = orig[i+2];
+          const isW = isWaterArr[p] === 1;
+          const isSand = !isW && (r > 160 && g > 140 && b > 85 && b < 170 && (r - b) > 22);
+          const isSnow = !isW && (r > 190 && g > 190 && b > 195 && Math.abs(r - b) < 20);
+          const isJungle = !isW && (g > r + 18 && g > b + 22 && g < 125);
+          const isGrass = !isW && !isJungle && (g > r + 8 && g > b + 10 && g >= 75);
+          const isRoad = !isW && !isSnow && Math.abs(r - g) < 10 && Math.abs(g - b) < 10 && r > 75 && r < 145;
+
+          if(isW) cWater++; else if(isSnow) cSnow++; else if(isSand) cSand++; else if(isJungle) cJungle++; else if(isGrass) cForest++; else cTundra++;
+          if(!needPixel) continue;
+
+          if(mapLayers.cargo && isW){
+            let d18 = false, d23 = false;
+            for(let dy = -22; dy <= 22; dy += 11){
+              for(let dx = -22; dx <= 22; dx += 11){
+                const nx = x + dx, ny = y + dy;
+                if(nx >= 0 && nx < 600 && ny >= 0 && ny < 600 && !isWaterArr[ny * 600 + nx]){
+                  const dist = Math.hypot(dx, dy);
+                  if(dist <= 18) d18 = true;
+                  if(dist <= 23) d23 = true;
+                }
+              }
+            }
+            if(d23 && !d18 && ((x + y) % 10 < 6)){ d[i] = 56; d[i+1] = 189; d[i+2] = 248; }
+          }
+          if(isW) continue;
+
+          if(mapLayers.spawn && !isSnow && y > 140){
+            let shoreline = false;
+            for(let dy = -4; dy <= 4 && !shoreline; dy += 2){
+              for(let dx = -4; dx <= 4; dx += 2){
+                const nx = x + dx, ny = y + dy;
+                if(nx >= 0 && nx < 600 && ny >= 0 && ny < 600 && isWaterArr[ny * 600 + nx]){ shoreline = true; break; }
+              }
+            }
+            if(shoreline){ d[i] = 34; d[i+1] = 211; d[i+2] = 238; }
+          }
+          if(mapLayers.nobuild && isRoad){ d[i] = Math.min(255, r + 95); d[i+1] = Math.round(g * 0.45); d[i+2] = Math.round(b * 0.45); }
+          if(mapLayers.tracks && Math.abs(r - g) < 12 && Math.abs(g - b) < 12 && r >= 52 && r <= 78){ d[i] = 245; d[i+1] = 158; d[i+2] = 11; }
+          if(mapLayers.ore && x > 1 && x < 598 && y > 1 && y < 598){
+            const lum = (r + g + b) / 3;
+            const slope = Math.abs(lum - (orig[i+4]+orig[i+5]+orig[i+6])/3) + Math.abs(lum - (orig[i+2400]+orig[i+2401]+orig[i+2402])/3);
+            if(slope > 16 || (isSnow && slope > 10)){ d[i] = Math.min(255, Math.round(r * 0.65 + 110)); d[i+1] = Math.min(255, Math.round(g * 0.55 + 55)); d[i+2] = Math.round(b * 0.35); }
+          } else if(mapLayers.hemp && (isGrass || isJungle)){ d[i] = Math.round(r * 0.55); d[i+1] = Math.min(255, Math.round(g * 0.75 + 65)); d[i+2] = Math.round(b * 0.55); }
+          else if(mapLayers.animals && (isGrass || isTundra)){ d[i] = Math.min(255, Math.round(r * 0.75 + 65)); d[i+1] = Math.min(255, Math.round(g * 0.65 + 35)); d[i+2] = Math.round(b * 0.45); }
+        }
+      }
+      if(needPixel) ctx.putImageData(idata, 0, 0);
+    } catch(e) {}

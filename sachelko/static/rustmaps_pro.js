@@ -255,8 +255,13 @@ window.drawTacMap = function(passedMc){
     ctx.restore();
   };
   let s = String(mc.img || '').replace(/\s+/g, '');
-  if(s && !s.startsWith('data:') && !s.startsWith('http')){ s = 'data:image/jpeg;base64,' + s; }
-  img.src = s;
+  if(s && !s.startsWith('data:') && !s.startsWith('http') && !s.startsWith('/')){ s = 'data:image/jpeg;base64,' + s; }
+  if(s){
+    img.onerror = ()=>{ img.onload(); };
+    img.src = s;
+  } else {
+    img.onload();
+  }
 };
 
 
@@ -283,3 +288,67 @@ document.addEventListener('change', (e) => {
 });
 
 setTimeout(() => { window.refreshTacMap(); }, 600);
+
+
+(function(){
+  if(document.getElementById('rmUrlBinder')) return;
+  const mk = document.createElement('div');
+  mk.id = 'rmUrlBinder';
+  document.body.appendChild(mk);
+
+  setInterval(()=>{
+    const inp = Array.from(document.querySelectorAll('input')).find(i => (i.placeholder||'').toLowerCase().includes('rustmaps'));
+    if(!inp || inp.dataset.rmBound) return;
+    const btn = inp.parentElement ? inp.parentElement.querySelector('button') : null;
+    if(!btn) return;
+    inp.dataset.rmBound = '1';
+    btn.onclick = async (e)=>{
+      e.preventDefault();
+      const url = (inp.value || '').trim();
+      const st = document.getElementById('rmStatus');
+      if(st) st.innerText = '\u23f3 \u0417\u0430\u0433\u0440\u0443\u0436\u0430\u0435\u043c \u043a\u0430\u0440\u0442\u0443 RustMaps...';
+      try{
+        const tok = localStorage.getItem('sachelko_tok') || '';
+        const r = await fetch('/api/map_rustmaps', {
+          method: 'POST',
+          headers: {'Content-Type':'application/json', 'X-Auth-Token': tok},
+          body: JSON.stringify({url})
+        });
+        const j = await r.json();
+        if(j.ok && j.data){
+          window.mapCache = j.data;
+          if(st) st.innerText = '\u2705 \u041a\u0430\u0440\u0442\u0430 \u0437\u0430\u0433\u0440\u0443\u0436\u0435\u043d\u0430 (' + (j.data.size || 4250) + ')';
+          if(window.drawTacMap) window.drawTacMap(j.data);
+        } else {
+          if(st) st.innerText = '\u26a0\ufe0f ' + (j.err || '?????? ????????');
+        }
+      }catch(err){
+        if(st) st.innerText = 'Err: ' + err;
+      }
+    };
+  }, 800);
+})();
+
+
+(function(){
+  if(document.getElementById('rmCapBtnInjected')) return;
+  const mk = document.createElement('div'); mk.id = 'rmCapBtnInjected'; document.body.appendChild(mk);
+  setInterval(()=>{
+    const refBtn = Array.from(document.querySelectorAll('button')).find(b => (b.innerText||'').includes('\u041e\u0411\u041d\u041e\u0412\u0418\u0422\u042c \u041f\u041e\u0417\u0418\u0426\u0418\u0418'));
+    if(!refBtn || document.getElementById('btnCaptureMapNow')) return;
+    const b = document.createElement('button');
+    b.id = 'btnCaptureMapNow';
+    b.type = 'button';
+    b.className = 'btn btn-on';
+    b.style.cssText = 'width:100%;margin-top:8px;background:linear-gradient(90deg,#16a34a,#22c55e);border:none;font-weight:800';
+    b.innerText = '\ud83d\udcf8 \u0421\u041d\u042f\u0422\u042c \u041a\u0410\u0420\u0422\u0423 \u0418\u0417 \u0418\u0413\u0420\u042b (Alt + M)';
+    b.onclick = ()=>{
+      if(window.pywebview && window.pywebview.api && window.pywebview.api.capture_map){
+        window.pywebview.api.capture_map();
+      } else {
+        alert('\u041e\u0442\u043a\u0440\u043e\u0439\u0442\u0435 \u043a\u0430\u0440\u0442\u0443 \u0432 Rust (G) \u0438 \u043d\u0430\u0436\u043c\u0438\u0442\u0435 Alt + M!');
+      }
+    };
+    refBtn.parentElement.appendChild(b);
+  }, 800);
+})();

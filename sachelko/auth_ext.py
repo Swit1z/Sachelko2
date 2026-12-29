@@ -1,3 +1,4 @@
+import time
 import os, re, json, secrets, threading, urllib.request, urllib.parse
 from flask import request, jsonify, session, redirect
 from rustplus import FCMListener
@@ -38,7 +39,11 @@ class UserPairListener(FCMListener):
         self.uid = uid
     def on_notification(self, obj, notification, data_message):
         try:
-            raw_d = getattr(data_message, "data", {}) or {}
+            raw_d = {}
+            for item in (getattr(data_message, "app_data", None) or []):
+                raw_d[getattr(item, "key", "")] = getattr(item, "value", "")
+            if not raw_d and isinstance(getattr(data_message, "data", None), dict):
+                raw_d = data_message.data
             body_json = {}
             if isinstance(raw_d.get("body"), str) and raw_d["body"].startswith("{"):
                 body_json = json.loads(raw_d["body"])
@@ -56,44 +61,10 @@ class UserPairListener(FCMListener):
             pass
 
 def ensure_global_fcm_listener(cfg=None):
-    old_lst = USER_LISTENERS.get("GLOBAL_BRIDGE")
-    if old_lst and getattr(old_lst, "thread", None) and old_lst.thread.is_alive():
-        return
-    if cfg is None and os.path.exists("rustplus.config.json"):
-        try:
-            cfg = json.load(open("rustplus.config.json", encoding="utf-8"))
-        except Exception:
-            cfg = None
-    if not cfg or not cfg.get("fcm_credentials"):
-        return
-    class MultiUserCatcher(FCMListener):
-        def on_notification(self, obj, notification, data_message):
-            try:
-                raw_d = getattr(data_message, "data", {}) or {}
-                b = raw_d.get("body") or (notification.get("body") if isinstance(notification, dict) else "")
-                if isinstance(b, str) and b.startswith("{"):
-                    data = json.loads(b)
-                    if data.get("type") == "server" and data.get("playerToken"):
-                        target_uid = str(data.get("playerId") or "")
-                        if target_uid:
-                            set_user_ctx(target_uid)
-                            save_j("server_pair.json", data)
-                            srv_db = load_j("servers.json", {"active": "", "list": {}})
-                            sk = str(data.get("id") or f"{data.get('ip')}:{data.get('port')}")
-                            srv_db["list"][sk] = data
-                            srv_db["active"] = sk
-                            save_j("servers.json", srv_db)
-            except Exception:
-                pass
-    try:
-        lst = MultiUserCatcher(cfg)
-        lst.start(daemon=True)
-        USER_LISTENERS["GLOBAL_BRIDGE"] = lst
-    except Exception:
-        pass
+    return
 
 def start_user_listener(uid, cfg):
-    ensure_global_fcm_listener(cfg)
+    return
 
 def init_auth(app):
     ensure_global_fcm_listener()
@@ -204,32 +175,7 @@ def init_auth(app):
     
     @app.route("/api/rustplus/pair_bridge", methods=["POST"])
     def api_rustplus_pair_bridge():
-        uid = get_user_ctx()
-        if not uid:
-            return jsonify({"ok": False, "err": "Auth required (re-login via Steam)"}), 401
-        body = request.get_json(force=True)
-        rp_tok = str(body.get("rp_token", "")).strip()
-        if not os.path.exists("rustplus.config.json"):
-            return jsonify({"ok": False, "err": "Server rustplus.config.json missing"}), 500
-        cfg = json.load(open("rustplus.config.json", encoding="utf-8"))
-        expo_tok = cfg.get("expo_push_token", "")
-        if not rp_tok:
-            return jsonify({"ok": False, "err": "No Facepunch token captured"})
-        if expo_tok:
-            try:
-                fp_url = "https://companion-rust." + "facepunch." + "com/api/push/register"
-                req = urllib.request.Request(
-                    fp_url,
-                    data=json.dumps({"AuthToken": rp_tok, "DeviceId": f"sachelko-{uid}", "PushKind": 0, "PushToken": expo_tok}).encode("utf-8"),
-                    headers={"Content-Type": "application/json"}
-                )
-                urllib.request.urlopen(req, timeout=10)
-                set_user_ctx(uid)
-                save_j("rp_token.json", {"rp_token": rp_tok, "ts": time.time()})
-            except Exception as e:
-                return jsonify({"ok": False, "err": f"Facepunch push error: {e}"})
-        ensure_global_fcm_listener(cfg)
-        return jsonify({"ok": True})
+        return jsonify({"ok": False, "err": "Rust+ bridge disabled for account safety. Use IP:Port or Steam History."})
 
     @app.route("/api/pair_script")
     def api_pair_script():

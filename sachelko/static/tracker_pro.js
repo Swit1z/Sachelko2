@@ -393,3 +393,19 @@ setInterval(() => {
     else box.prepend(btn);
   }, 300);
 })();
+
+
+(function(){
+  function syncDesktopToken(){
+    const tok = localStorage.getItem('sachelko_tok') || '';
+    if(tok && window.pywebview && window.pywebview.api && window.pywebview.api.set_token){
+      window.pywebview.api.set_token(tok);
+    }
+  }
+  setInterval(syncDesktopToken, 2000);
+  document.addEventListener('click', function(e){
+    if(e.target && (e.target.innerText || '').includes('????????? ??? RUST+')){
+      syncDesktopToken();
+    }
+  }, true);
+})();

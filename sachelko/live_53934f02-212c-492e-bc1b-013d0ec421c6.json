@@ -1,0 +1,51 @@
+{
+  "name": "КЛАССИКА x2 | GGRust #1 | Для нoвичкoв 2x",
+  "players": 176,
+  "max": 250,
+  "size": 4200,
+  "members": [
+    {
+      "name": "яна мефедроне",
+      "online": false,
+      "alive": true,
+      "grid": "L15"
+    },
+    {
+      "name": "Яна Ёбщик",
+      "online": false,
+      "alive": false,
+      "grid": "O14"
+    },
+    {
+      "name": "яна крэке",
+      "online": false,
+      "alive": false,
+      "grid": "O14"
+    },
+    {
+      "name": "яна героине",
+      "online": false,
+      "alive": false,
+      "grid": "O14"
+    },
+    {
+      "name": "absosut Jubik-28",
+      "online": false,
+      "alive": false,
+      "grid": "O14"
+    },
+    {
+      "name": "AMI?",
+      "online": false,
+      "alive": false,
+      "grid": "O14"
+    },
+    {
+      "name": "Губка Бонг",
+      "online": false,
+      "alive": false,
+      "grid": "O14"
+    }
+  ],
+  "events": []
+}

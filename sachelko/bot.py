@@ -4,6 +4,8 @@ from itertools import combinations
 from discord.ext import commands
 from discord import ui
 
+CONFIG_FILE = "rustplus.config.json"
+SMART_FILE = "smart.json"
 SERVER_IP = "80.242.59.104"
 SERVER_PORT = "35000"
 
@@ -162,39 +164,77 @@ class CustomTimerModal(ui.Modal, title="Свой таймер"):
 from rustplus import RustSocket, ServerDetails
 from rustplus.identification import RelayEndpoint
 
+
 RUST_SERVER_UUID = "53934f02-212c-492e-bc1b-013d0ec421c6"
 RUST_PLAYER_ID = 76561199027861424
 RUST_PLAYER_TOKEN = -812450723
 CACHED_ONLINE = "🟡 Нажмите «Обновить онлайн»"
 
 def make_rust_socket():
-    with open("rustplus.config.json", "r", encoding="utf-8") as f:
-        tok = json.load(f)["rustplus_auth_token"]
-    sp = load_json("server_pair.json", {}); ep = RelayEndpoint(sp.get("id") or RUST_SERVER_UUID, tok); return RustSocket(ServerDetails(ep, int(sp.get("playerId") or RUST_PLAYER_ID), int(sp.get("playerToken") or RUST_PLAYER_TOKEN)))
-    return RustSocket(ServerDetails(ep, RUST_PLAYER_ID, RUST_PLAYER_TOKEN))
+    cfg = load_json("rustplus.config.json", {})
+    tok = cfg.get("rustplus_auth_token", "")
+    srv_db = load_json("servers.json", {"active": "", "list": {}})
+    act = srv_db.get("active", "")
+    sp = srv_db["list"][act] if (act and act in srv_db.get("list", {})) else load_json("server_pair.json", {})
+    rid = sp.get("id") or "53934f02-212c-492e-bc1b-013d0ec421c6"
+    pid = int(sp.get("playerId") or 76561199027861424)
+    ptok = int(sp.get("playerToken") or 1043734200)
+    if sp.get("ip") and sp.get("port"):
+        return RustSocket(ServerDetails(str(sp["ip"]), int(sp["port"]), pid, ptok))
+    return RustSocket(ServerDetails(RelayEndpoint(rid, tok), pid, ptok))
+
+
+def get_grid(x, y, msize):
+    msize = int(msize or 4000)
+    cell = 146.3
+    col = max(0, int((x or 0) // cell))
+    row = max(0, int((msize - (y or 0)) // cell))
+    letters = ""
+    c = col
+    while True:
+        letters = chr(65 + (c % 26)) + letters
+        c = c // 26 - 1
+        if c < 0:
+            break
+    return f"{letters}{row}"
+
+
 
 async def fetch_rustplus_online():
     global CACHED_ONLINE
+    srv_db = load_json("servers.json", {"active": "", "list": {}})
+    act = srv_db.get("active", "")
+    sp = srv_db["list"][act] if (act and act in srv_db.get("list", {})) else load_json("server_pair.json", {})
+    srv_name = sp.get("name", "GGRust #1")
     try:
         s = make_rust_socket()
-        await asyncio.wait_for(s.connect(), timeout=6.0)
+        await asyncio.wait_for(s.connect(), timeout=8.0)
         info = await s.get_info()
-        tm = await s.get_time()
+        if not hasattr(info, "players") or info.players is None:
+            await s.disconnect()
+            raise RuntimeError(str(info))
+        day_str = ""
+        try:
+            tm = await s.get_time()
+            t_str = str(tm.time)
+            if ":" in t_str:
+                hr = int(t_str.split(":")[0])
+                disp_t = t_str[:5]
+            else:
+                hr = int(float(t_str))
+                mn = int((float(t_str) - hr) * 60)
+                disp_t = f"{hr:02d}:{mn:02d}"
+            day_str = f" | Время: `{disp_t}` ({'☀️ День' if 7 <= hr < 20 else '🌙 Ночь'})"
+        except Exception:
+            pass
         await s.disconnect()
-        t_str = str(tm.time)
-        if ":" in t_str:
-            hr = int(t_str.split(":")[0])
-            disp_t = t_str[:5]
-        else:
-            hr = int(float(t_str))
-            mn = int((float(t_str) - hr) * 60)
-            disp_t = f"{hr:02d}:{mn:02d}"
-        day_str = "☀️ День" if 7 <= hr < 20 else "🌙 Ночь"
-        CACHED_ONLINE = f"🟢 Онлайн | Игроков: **{info.players}/{info.max_players}** | Очередь: `{info.queued_players}` | Время: `{disp_t}` ({day_str})"
+        CACHED_ONLINE = f"🟢 **{srv_name[:28]}** | Игроков: **{info.players}/{info.max_players}** | Очередь: `{info.queued_players}`{day_str}"
         return CACHED_ONLINE
     except Exception as e:
-        CACHED_ONLINE = f"🔴 Ошибка связи с релеем Rust+ ({type(e).__name__})"
+        CACHED_ONLINE = f"🟡 **{srv_name[:28]}** | Ответ сервера: `{e}`"
         return CACHED_ONLINE
+
+
 
 EVENT_NAMES = {
     "Explosion": "💥 **Произошел взрыв на карте!**",
@@ -646,25 +686,77 @@ async def send_rust_team_chat(text):
         return False
 
 
-async def dispatch_alert(text):
-    # 0. Дублируем в игровой чат команды (Rust+)\n    clean_txt = text.replace("*", "").replace("`", "").replace("@everyone ", "")\n    asyncio.create_task(send_rust_team_chat(clean_txt))\n    # 1. Отправка в общий канал тревог
+
+async def dispatch_alert(text, urgent=False):
+    m_cfg = load_json("mute.json", {"muted": False})
+    is_muted = m_cfg.get("muted", False)
+    clean_body = text.replace("@everyone ", "").replace("@everyone", "").replace("@here ", "").replace("@here", "")
+
+    # 0. Дублируем в игровой чат команды (Rust+), если бот не в муте или это рейд
+    if not is_muted or urgent:
+        chat_txt = clean_body.replace("*", "").replace("`", "")
+        asyncio.create_task(send_rust_team_chat(chat_txt))
+
+    # 1. Отправка в общий канал тревог (в муте — без пингов <@id>)
     cid = ALARM_CFG.get("channel_id")
     if cid:
         ch = bot.get_channel(cid)
         if ch:
-            try: await ch.send((" ".join(f"<@{u}>" for u in ALARM_CFG.get("users", ())) + "\n" if ALARM_CFG.get("users") else "") + text.replace("@everyone ", "").replace("@everyone", ""))
-            except Exception: pass
-    # 2. Рассылка в ЛС всем подписавшимся по реакции
-    for uid in list(ALARM_CFG.get("users", [])):
-        try:
-            u = bot.get_user(uid) or await bot.fetch_user(uid)
-            if u: await u.send(text.replace("@everyone ", "").replace("@everyone", ""))
-        except Exception:
-            pass
+            pings = "" if is_muted else (" ".join(f"<@{u}>" for u in ALARM_CFG.get("users", ())) + "\n" if ALARM_CFG.get("users") else "")
+            try:
+                await ch.send(pings + clean_body)
+            except Exception:
+                pass
+
+    # 2. Рассылка в ЛС подписавшимся (в муте — только при срочной тревоге urgent=True)
+    if not is_muted or urgent:
+        for uid in list(ALARM_CFG.get("users", [])):
+            try:
+                u = bot.get_user(uid) or await bot.fetch_user(uid)
+                if u:
+                    await u.send(clean_body)
+            except Exception:
+                pass
+
 
 class DiscordFCMListener(FCMListener):
     def on_notification(self, obj, notification, data_message):
         try:
+            raw_d = getattr(data_message, "data", {}) or {}
+            body_json = {}
+            if isinstance(raw_d.get("body"), str) and raw_d["body"].startswith("{"):
+                body_json = json.loads(raw_d["body"])
+            elif isinstance(notification, dict) and isinstance(notification.get("body"), str) and notification["body"].startswith("{"):
+                body_json = json.loads(notification["body"])
+
+            print("FCM RAW:", body_json or notification)
+
+            if body_json.get("type") == "server" and body_json.get("playerToken"):
+                save_json("server_pair.json", body_json)
+                srv_db = load_json("servers.json", {"active": "", "list": {}})
+                sid_key = str(body_json.get("id") or f"{body_json.get('ip')}:{body_json.get('port')}")
+                srv_db["list"][sid_key] = body_json
+                srv_db["active"] = sid_key
+                save_json("servers.json", srv_db)
+                srv_name = body_json.get("name", "Сервер Rust")
+                print(f"✅ Сервер '{srv_name}' добавлен в servers.json и выбран активным!")
+                if BOT_LOOP:
+                    asyncio.run_coroutine_threadsafe(dispatch_alert(f"✅ **Привязан новый сервер:** `{srv_name}`!"), BOT_LOOP)
+                return
+
+
+            if body_json.get("type") == "entity" and body_json.get("entityId"):
+                eid = int(body_json["entityId"])
+                ename = body_json.get("entityName") or f"Устройство {eid}"
+                etp = str(body_json.get("entityType", ""))
+                if etp == "1":
+                    SMART_DATA.setdefault("switches", []).append({"id": eid, "name": ename})
+                else:
+                    SMART_DATA.setdefault("monitors", []).append({"id": eid, "name": ename})
+                save_json(SMART_FILE, SMART_DATA)
+                print(f"✅ Устройство {ename} ({eid}) сохранено в smart.json!")
+                return
+
             title = notification.get("title", "Rust+ Уведомление")
             body = notification.get("body", "")
             if BOT_LOOP:
@@ -684,6 +776,7 @@ class DiscordFCMListener(FCMListener):
                 asyncio.run_coroutine_threadsafe(play_voice_siren(), BOT_LOOP)
         except Exception as e:
             print("FCM error:", e)
+
 
 
 
@@ -708,7 +801,8 @@ async def render_live_map():
     s = make_rust_socket()
     await asyncio.wait_for(s.connect(), timeout=8.0)
     info = await s.get_info()
-    msize = getattr(info, "size", 4000)
+    msize = int(getattr(info, "size", None) or 4000)
+
     rmap = await s.get_map(add_icons=True, add_events=True, add_vending_machines=False)
     tm = await s.get_team_info()
     markers = await s.get_markers()
@@ -2320,8 +2414,10 @@ async def on_ready():
     await bot.tree.sync()
     bot.loop.create_task(map_events_loop())
     bot.loop.create_task(intel_and_tc_loop())
-    # team_chat_loop disabled on GGRust
+    if not team_chat_worker.is_running():
+        team_chat_worker.start()
     print(f"Бот запущен как {bot.user}")
+
 
 @bot.event
 async def on_raw_reaction_add(payload):
@@ -2394,7 +2490,8 @@ async def team(ctx):
         s = make_rust_socket()
         await asyncio.wait_for(s.connect(), timeout=6.0)
         info = await s.get_info()
-        msize = getattr(info, "size", 4000)
+        msize = int(getattr(info, "size", None) or 4000)
+
         tm = await s.get_team_info()
         await s.disconnect()
         members = (tm.members if hasattr(tm, "members") and isinstance(tm.members, list) else [])
@@ -2424,7 +2521,8 @@ async def slash_team(itx: discord.Interaction):
         s = make_rust_socket()
         await asyncio.wait_for(s.connect(), timeout=6.0)
         info = await s.get_info()
-        msize = getattr(info, "size", 4000)
+        msize = int(getattr(info, "size", None) or 4000)
+
         tm = await s.get_team_info()
         await s.disconnect()
         members = (tm.members if hasattr(tm, "members") and isinstance(tm.members, list) else [])
@@ -2447,7 +2545,8 @@ async def slash_scan(itx: discord.Interaction):
         s = make_rust_socket()
         await asyncio.wait_for(s.connect(), timeout=6.0)
         info = await s.get_info()
-        msize = getattr(info, "size", 4000)
+        msize = int(getattr(info, "size", None) or 4000)
+
         markers = await s.get_markers()
         await s.disconnect()
         found = [f"• Тип `{m.type}` — {EVENT_NAMES.get(getattr(m.type, "name", str(m.type)), 'Игрок / Метка')} 📍 **Квадрат: `{get_grid(m.x, m.y, msize)}`**" for m in markers if getattr(m.type, "name", str(m.type)) not in ("3", "VendingMachine")]
@@ -2601,6 +2700,160 @@ async def ai(ctx, *, question: str = None):
     av = AiView(txt)
     await ctx.send(embed=av.emb(), view=av)
 
+import re
+from discord.ext import tasks
+from datetime import datetime, timezone
+
+CHAT_BOOTED = False
+CHAT_SEEN = set()
+
+@tasks.loop(seconds=3)
+async def team_chat_worker():
+    global CHAT_BOOTED
+    try:
+        s = make_rust_socket()
+        await asyncio.wait_for(s.connect(), timeout=5.0)
+        msgs = await s.get_team_chat()
+        if isinstance(msgs, list) and msgs:
+            if not CHAT_BOOTED:
+                for m in msgs:
+                    mid = f"{getattr(m, 'steam_id', 0)}_{getattr(m, 'time', 0)}_{getattr(m, 'message', '')}"
+                    CHAT_SEEN.add(mid)
+                CHAT_BOOTED = True
+                print(f"💬 Чат тимы подключён! Запомнено старых сообщений: {len(CHAT_SEEN)}")
+            else:
+                for m in msgs[-5:]:
+                    txt = str(getattr(m, "message", "")).strip()
+                    mid = f"{getattr(m, 'steam_id', 0)}_{getattr(m, 'time', 0)}_{txt}"
+                    if mid not in CHAT_SEEN:
+                        CHAT_SEEN.add(mid)
+                        if not txt.startswith("[BOT]") and txt.startswith("!"):
+                            sender = getattr(m, "name", "Игрок")
+                            print(f"💬 Команда из игры от {sender}: {txt}")
+                            await process_team_chat_cmd(s, sender, txt)
+        await s.disconnect()
+    except Exception as e:
+        print("💬 Ошибка чата тимы:", type(e).__name__, e)
+
+CHAT_RAID_COST = {
+    "дерев двер": "Дер. дверь: 1 C4 / 1 Ракета / 2 Сачели / 20 Разрыв. (500 серы)",
+    "желез двер": "Жел. дверь: 1 C4 / 2 Ракеты / 4 Сачели / 63 Разрыв. (1575 серы)",
+    "гараж": "Гаражка: 2 C4 / 3 Ракеты / 9 Сачелей / 150 Разрыв. (3750 серы)",
+    "мвк двер": "МВК дверь: 3 C4 / 5 Ракет / 15 Сачелей / 250 Разрыв. (6250 серы)",
+    "дерев стен": "Дер. стена: 1 C4 / 2 Ракеты / 3 Сачели / 50 Разрыв. (1250 серы)",
+    "камен": "Кам. стена: 2 C4 / 4 Ракеты / 10 Сачелей / 185 Разрыв. (4400 серы)",
+    "желез стен": "Жел. стена: 4 C4 / 8 Ракет / 23 Сачели / 400 Разрыв. (8800 серы)",
+    "мвк стен": "МВК стена: 8 C4 / 15 Ракет / 46 Сачелей / 800 Разрыв. (17600 серы)",
+    "турел": "Автотурель: 1 C4 / 4 Ракеты / 3 Скоростных (600 серы) / 112 Разрыв.",
+    "шкаф": "Шкаф (TC): 1 C4 / 1 Ракета / 1 Сачель / 15 Разрыв. (375 серы)"
+}
+
+async def process_team_chat_cmd(sock, sender, text):
+    cmd_raw = text.strip()
+    if not cmd_raw.startswith("!"):
+        return
+    parts = cmd_raw[1:].strip().split(" ", 1)
+    cmd = parts[0].lower()
+    arg = parts[1].strip().lower() if len(parts) > 1 else ""
+
+    if cmd in ("помощь", "help", "команды"):
+        await sock.send_team_message("[BOT] Команды: !рейд <цель>, !сера, !где, !онлайн, !враги, !крафт <шт> <взрывч>")
+
+    elif cmd in ("онлайн", "время", "online"):
+        info = await sock.get_info()
+        tm = await sock.get_time()
+        t_str = str(getattr(tm, "time", "00:00"))
+        disp_t = t_str[:5] if ":" in t_str else f"{int(float(t_str)):02d}:00"
+        await sock.send_team_message(f"[BOT] Онлайн: {info.players}/{info.max_players} | Очередь: {info.queued_players} | Время: {disp_t}")
+
+    elif cmd in ("где", "тима", "team"):
+        tm = await sock.get_team_info()
+        msize = 4200
+        try:
+            inf = await sock.get_info()
+            msize = int(getattr(inf, "size", None) or 4200)
+        except Exception:
+            pass
+        arr = []
+        for m in (tm.members if hasattr(tm, "members") and isinstance(tm.members, list) else []):
+            st = "" if getattr(m, "is_online", False) else "(офф)"
+            arr.append(f"{getattr(m, 'name', 'Игрок')[:10]}{st}: {get_grid(getattr(m, 'x', 0), getattr(m, 'y', 0), msize)}")
+        await sock.send_team_message("[BOT] " + (", ".join(arr) if arr else "Тима пуста"))
+
+    elif cmd in ("сера", "ящики", "лут", "шкаф"):
+        smart = load_json("smart.json", {"switches": [], "monitors": []})
+        sul, c4, rk, sat = 0, 0, 0, 0
+        tcs = []
+        for mon in smart.get("monitors", []):
+            try:
+                inf = await sock.get_entity_info(mon.get("id"))
+                pl = getattr(inf, "payload", inf)
+                exp = getattr(pl, "protection_expiry", 0)
+                if exp and exp != 0:
+                    rem = max(0, int(exp - datetime.now(timezone.utc).timestamp()))
+                    tcs.append(f"{mon.get('name')}: {rem//3600}ч {(rem%3600)//60}м")
+                for it in (getattr(pl, "items", None) or []):
+                    iid = getattr(it, "item_id", getattr(it, "itemId", 0))
+                    qty = getattr(it, "quantity", 0)
+                    if iid == -1581843485: sul += qty
+                    elif iid == -1157596551: sul += qty
+                    elif iid == -265876753: sul += qty * 2
+                    elif iid == 1248356124: c4 += qty
+                    elif iid == -742865266: rk += qty
+                    elif iid == -1841918730: sat += qty
+            except Exception:
+                pass
+        tc_txt = f" | Шкаф: {', '.join(tcs)}" if tcs else ""
+        await sock.send_team_message(f"[BOT] Сера: {sul} ({sul//2200} C4) | C4:{c4} Рак:{rk} Сач:{sat}{tc_txt}")
+
+    elif cmd in ("рейд", "raid"):
+        if not arg:
+            await sock.send_team_message("[BOT] Укажите цель: !рейд гаражка / !рейд камен / !рейд мвк стена")
+            return
+        found = next((v for k, v in CHAT_RAID_COST.items() if k in arg), None)
+        await sock.send_team_message(f"[BOT] {found}" if found else "[BOT] Не знаю такую цель. Пишите: гаражка, камен, мвк стена, турель, шкаф")
+
+    elif cmd in ("крафт", "craft"):
+        m_num = re.search(r"(\d+)", arg)
+        cnt = int(m_num.group(1)) if m_num else 1
+        if any(w in arg for w in ("с4", "c4", "сиш")):
+            await sock.send_team_message(f"[BOT] {cnt}x C4: {cnt*2200} серы, {cnt*3000} угля, {cnt*200} мет, {cnt*2} микр, {cnt*60} ТНК")
+        elif any(w in arg for w in ("рак", "rock")):
+            await sock.send_team_message(f"[BOT] {cnt}x Ракет: {cnt*1400} серы, {cnt*1950} угля, {cnt*100} мет, {cnt*2} труб, {cnt*30} ТНК")
+        elif any(w in arg for w in ("сач", "sat")):
+            await sock.send_team_message(f"[BOT] {cnt}x Сачелей: {cnt*480} серы, {cnt*720} угля, {cnt*80} мет, {cnt} верев")
+        else:
+            await sock.send_team_message("[BOT] Пример: !крафт 4 сишки / !крафт 10 ракет")
+
+    elif cmd in ("враги", "enemies"):
+        intel = load_json("intel.json", {"targets": [], "enemies": []})
+        if not intel.get("enemies"):
+            await sock.send_team_message("[BOT] Список врагов пуст.")
+            return
+        in_game = []
+        for en in intel["enemies"]:
+            nm, code, _ = check_steam_profile(en["sid"])
+            if code == "ingame":
+                in_game.append(nm)
+        await sock.send_team_message(f"[BOT] Враги в игре: {', '.join(in_game)}" if in_game else "[BOT] Все враги из списка сейчас оффлайн!")
+
+LAST_CHAT_KEYS = set()
+
+@bot.command(name="мут", aliases=["mute", "анмут", "unmute"])
+async def prefix_mute(ctx):
+    m_cfg = load_json("mute.json", {"muted": False})
+    new_st = not m_cfg.get("muted", False)
+    save_json("mute.json", {"muted": new_st})
+    await ctx.send("🔇 **Тихий режим (Мут) ВКЛЮЧЕН** — пинги и спам отключены." if new_st else "🔊 **Тихий режим ВЫКЛЮЧЕН** — пинги снова активны.")
+
+@bot.tree.command(name="мут", description="Включить или выключить тихий режим бота (без пингов)")
+async def slash_mute(itx: discord.Interaction):
+    m_cfg = load_json("mute.json", {"muted": False})
+    new_st = not m_cfg.get("muted", False)
+    save_json("mute.json", {"muted": new_st})
+    await itx.response.send_message("🔇 **Тихий режим (Мут) ВКЛЮЧЕН** — пинги и спам отключены." if new_st else "🔊 **Тихий режим ВЫКЛЮЧЕН** — пинги снова активны.")
+
+
 @bot.tree.command(name="ai", description="Получить тактический совет от ИИ на основе обстановки клана или задать вопрос")
 @discord.app_commands.describe(question="Ваш вопрос по игре Rust (необязательно)")
 async def slash_ai(itx: discord.Interaction, question: str = None):
@@ -2608,4 +2861,41 @@ async def slash_ai(itx: discord.Interaction, question: str = None):
     txt = await generate_ai_answer(question) if question else await build_clan_situation_advice()
     av = AiView(txt)
     await itx.followup.send(embed=av.emb(), view=av)
-bot.run("")
+
+@bot.tree.command(name='\u0432\u0445\u043e\u0434', description='\u041f\u043e\u043b\u0443\u0447\u0438\u0442\u044c \u043b\u0438\u0447\u043d\u0443\u044e \u0441\u0441\u044b\u043b\u043a\u0443 \u0434\u043b\u044f \u0432\u0445\u043e\u0434\u0430 \u0432 Sachelko HUD')
+async def slash_web_login(itx: discord.Interaction):
+    import secrets
+    toks = load_json('user_tokens.json', {})
+    uid = '76561199027861424' if (itx.guild and itx.user.id == itx.guild.owner_id) else str(itx.user.id)
+    tok = secrets.token_hex(16)
+    toks[tok] = uid
+    save_json('user_tokens.json', toks)
+    if uid != '76561199027861424':
+        os.makedirs(os.path.join('users', uid), exist_ok=True)
+        pfile = os.path.join('users', uid, 'profile.json')
+        if not os.path.exists(pfile):
+            save_json(pfile, {'sid': uid, 'name': itx.user.display_name})
+    url = 'https://' + 'fast-moose-9795.a.tuna.' + 'free/?auth_token=' + tok
+    await itx.response.send_message('\U0001f511 **\u0412\u0430\u0448\u0430 \u043b\u0438\u0447\u043d\u0430\u044f \u0441\u0441\u044b\u043b\u043a\u0430 \u0434\u043b\u044f \u0432\u0445\u043e\u0434\u0430 \u0432 Sachelko HUD (\u0432 1 \u043a\u043b\u0438\u043a):**\n' + url, ephemeral=True)
+
+@bot.command(name='\u0432\u0445\u043e\u0434', aliases=['app', 'web', 'login'])
+async def prefix_web_login(ctx):
+    import secrets
+    toks = load_json('user_tokens.json', {})
+    uid = '76561199027861424' if (ctx.guild and ctx.author.id == ctx.guild.owner_id) else str(ctx.author.id)
+    tok = secrets.token_hex(16)
+    toks[tok] = uid
+    save_json('user_tokens.json', toks)
+    if uid != '76561199027861424':
+        os.makedirs(os.path.join('users', uid), exist_ok=True)
+        pfile = os.path.join('users', uid, 'profile.json')
+        if not os.path.exists(pfile):
+            save_json(pfile, {'sid': uid, 'name': ctx.author.display_name})
+    url = 'https://' + 'fast-moose-9795.a.tuna.' + 'free/?auth_token=' + tok
+    try:
+        await ctx.author.send('\U0001f511 **\u0412\u0430\u0448\u0430 \u043b\u0438\u0447\u043d\u0430\u044f \u0441\u0441\u044b\u043b\u043a\u0430 \u0434\u043b\u044f \u0432\u0445\u043e\u0434\u0430 \u0432 Sachelko HUD (\u0432 1 \u043a\u043b\u0438\u043a):**\n' + url)
+        await ctx.send(f'\u2705 {ctx.author.mention}, \u043e\u0442\u043f\u0440\u0430\u0432\u0438\u043b \u0441\u0441\u044b\u043b\u043a\u0443 \u0432 \u043b\u0438\u0447\u043d\u044b\u0435 \u0441\u043e\u043e\u0431\u0449\u0435\u043d\u0438\u044f!')
+    except Exception:
+        await ctx.send(f'\U0001f511 {ctx.author.mention}, \u043e\u0442\u043a\u0440\u043e\u0439\u0442\u0435 \u041b\u0421 \u0438\u043b\u0438 \u0438\u0441\u043f\u043e\u043b\u044c\u0437\u0443\u0439\u0442\u0435 `/\u0432\u0445\u043e\u0434`!')
+
+bot.run(os.environ.get("DISCORD_BOT_TOKEN", ""))

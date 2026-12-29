@@ -1,6 +1,69 @@
 <!doctype html>
 <html lang="ru">
 <head>
+<script>
+async function directEnterPinInline(){
+  const inp = document.getElementById('authPinInp');
+  const pinVal = (inp ? inp.value : '').trim();
+  if(pinVal.length < 4){ alert('??????? PIN-??? (??????? 4 ?????)!'); return; }
+  try{
+    const r = await fetch('/api/sachelko_pin_enter', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({ pin: pinVal })
+    });
+    const j = await r.json();
+    if(j && j.ok && j.token){
+      ['sachelko_tok', 'auth_tok', 'token', 'rust_tok'].forEach(k => localStorage.setItem(k, j.token));
+      document.cookie = 'sachelko_tok=' + j.token + '; path=/; max-age=2592000';
+      if(j.steamid) localStorage.setItem('sachelko_my_steamid', j.steamid);
+      if(j.nick) localStorage.setItem('sachelko_voice_nick', j.nick);
+      const g = document.getElementById('authGate');
+      if(g) g.style.setProperty('display', 'none', 'important');
+      location.reload();
+    } else {
+      alert(j && j.err === 'bruteforce_blocked' ? '??????? ????? ???????! ????????? 1 ??????.' : '???????? PIN-???!');
+    }
+  }catch(e){
+    alert('?????? ??????????: ' + (e && e.message ? e.message : e));
+  }
+}
+</script>
+
+<script>
+(function(){
+  function showRustyBox(msg){
+    let ov = document.getElementById('globalRustyAlertBox');
+    if(!ov){
+      ov = document.createElement('div');
+      ov.id = 'globalRustyAlertBox';
+      ov.style.cssText = 'display:flex;position:fixed;inset:0;z-index:2147483647;background:rgba(6,4,3,0.85);backdrop-filter:blur(4px);align-items:center;justify-content:center;padding:16px';
+      ov.innerHTML =
+        '<div style="width:100%;max-width:400px;background:linear-gradient(180deg,#18110e 0%,#0c0806 100%);border:1px solid #e85d2a;border-radius:14px;box-shadow:0 24px 60px rgba(0,0,0,0.95),0 0 25px rgba(232,93,42,0.25);overflow:hidden;font-family:sans-serif">' +
+          '<div style="display:flex;align-items:center;justify-content:space-between;padding:12px 16px;background:rgba(232,93,42,0.16);border-bottom:1px solid rgba(232,93,42,0.35)">' +
+            '<span style="font-weight:900;font-size:13px;color:#ff9e7d">&#9888; SACHELKO RUST HUD</span>' +
+            '<button type="button" id="gRustyClose" style="background:none;border:none;color:#b59d92;font-size:16px;cursor:pointer">&#10005;</button>' +
+          '</div>' +
+          '<div id="gRustyText" style="padding:18px 16px;color:#f4e4dc;font-size:14px;line-height:1.45;word-break:break-word"></div>' +
+          '<div style="padding:10px 16px 14px;display:flex;justify-content:flex-end">' +
+            '<button type="button" id="gRustyOk" style="background:#e85d2a;color:#fff;border:none;border-radius:8px;padding:8px 22px;font-weight:800;cursor:pointer">OK</button>' +
+          '</div>' +
+        '</div>';
+      (document.body || document.documentElement).appendChild(ov);
+      const hide = ()=>{ ov.style.display = 'none'; };
+      document.getElementById('gRustyOk').onclick = hide;
+      document.getElementById('gRustyClose').onclick = hide;
+      ov.onclick = (e)=>{ if(e.target === ov) hide(); };
+    }
+    document.getElementById('gRustyText').textContent = String(msg || '');
+    ov.style.display = 'flex';
+  }
+  try {
+    Object.defineProperty(window, 'alert', { value: showRustyBox, writable: false, configurable: false });
+  } catch(e) { window.alert = showRustyBox; }
+})();
+</script>
+
 <script>if('serviceWorker' in navigator){navigator.serviceWorker.getRegistrations().then(r=>r.forEach(x=>x.unregister()));}if('caches' in window){caches.keys().then(k=>k.forEach(x=>caches.delete(x)));}</script>
 
 <meta charset="utf-8">
@@ -11,9 +74,15 @@
 <title>Rust Hub | Sachelko</title>
 </head>
 <body>
-<div id="authGate" style="display:none;position:fixed;inset:0;background:rgba(10,10,12,0.97);z-index:9999;padding:20px;overflow-y:auto"><div class="card" style="max-width:420px;margin:30px auto;border:1px solid #ce422b"><h2 style="text-align:center;color:#ce422b">☢ SACHELKO RUST HUD</h2><p class="muted" style="font-size:13px;text-align:center;margin-bottom:14px">Личный изолированный терминал. Вставьте ссылку на свой профиль Steam (или SteamID64) и придумайте PIN:</p><button id="pcSteamBtn" class="btn" onclick="pywebview.api.login_steam()" style="display:none;background:#1b2838;border:1px solid #66c0f4;color:#fff;margin-bottom:12px">🎮 Войти через Steam (в 1 клик)</button><input id="loginSid" class="inp" placeholder="Ссылка на профиль Steam или SteamID64 (17 цифр)"><button id="pcDirectSteamBtn" class="btn btn-on" style="width:100%;margin-bottom:10px;padding:11px;font-size:14px;background:#16a34a;border:1px solid #22c55e" onclick="if(window.pywebview&&window.pywebview.api){this.innerText='...Steam...';window.pywebview.api.login_steam();}else{alert('Run Sachelko_HUD.exe');}">&#127918; Войти через Steam (в 1 клик)</button>
-    <input id="loginPin" type="password" class="inp" placeholder="Ваш PIN-код (4+ цифры)"><button class="btn" onclick="loginWithPin()">🔑 Войти в личный кабинет</button><div id="authErr" style="color:#ff5252;font-size:12px;margin-top:8px;text-align:center"></div></div></div>
-<div id="userBar" style="display:none;justify-content:space-between;align-items:center;padding:6px 14px;background:#141417;border-bottom:1px solid #26262c;font-size:12px"><span id="userLabel" style="color:#a3e635">Профиль</span><button class="btn btn-sm btn-off" onclick="logoutUser()" style="padding:3px 8px;font-size:11px">Выйти</button></div>
+<div id="authGate" style="display:flex !important;position:fixed !important;inset:0 !important;z-index:99999 !important;background:rgba(8,5,4,.95) !important;align-items:center !important;justify-content:center !important;padding:16px !important">
+  <div style="position:fixed !important;top:50% !important;left:50% !important;transform:translate(-50%,-50%) !important;width:92% !important;max-width:410px !important;background:#140e0b !important;border:1px solid rgba(232,93,42,.55) !important;border-radius:14px !important;padding:24px !important;box-shadow:0 24px 60px rgba(0,0,0,.9) !important;z-index:100000 !important">
+    <div style="font-weight:900;font-size:17px;color:#fff;margin-bottom:8px;text-align:center">&#9762; SACHELKO RUST HUD</div>
+    <div style="font-size:13px;color:#c7a99b;margin-bottom:16px;line-height:1.45;text-align:center">&#1042;&#1086;&#1081;&#1076;&#1080;&#1090;&#1077; &#1095;&#1077;&#1088;&#1077;&#1079; Steam &#1074; 1 &#1082;&#1083;&#1080;&#1082; &#1080;&#1083;&#1080; &#1074;&#1074;&#1077;&#1076;&#1080;&#1090;&#1077; &#1074;&#1072;&#1096; &#1087;&#1077;&#1088;&#1089;&#1086;&#1085;&#1072;&#1083;&#1100;&#1085;&#1099;&#1081; PIN-&#1082;&#1086;&#1076;:</div>
+    <input id="authPinInp" type="password" onkeydown="if(event.key==='Enter')directEnterPinInline()" class="inp" style="width:100%;margin-bottom:12px;font-size:15px;text-align:center;letter-spacing:3px" placeholder="PIN-&#1082;&#1086;&#1076; (4+ &#1094;&#1080;&#1092;&#1088;&#1099;)">
+    <button id="steamLoginMainBtn" type="button" class="btn" style="width:100%;margin-bottom:8px;background:linear-gradient(135deg,#16a34a,#15803d) !important;border-color:#22c55e !important;font-weight:900;display:block !important" onclick="location.href='/auth/steam'">&#127918; &#1042;&#1054;&#1049;&#1058;&#1048; &#1063;&#1045;&#1056;&#1045;&#1047; STEAM (&#1042; 1 &#1050;&#1051;&#1048;&#1050;)</button>
+    <button id="authPinSubmitBtn" type="button" class="btn btn-on" style="width:100%;font-weight:900;display:block !important" onclick="directEnterPinInline()">&#128273; &#1042;&#1054;&#1049;&#1058;&#1048; &#1042; &#1051;&#1048;&#1063;&#1053;&#1067;&#1049; &#1050;&#1040;&#1041;&#1048;&#1053;&#1045;&#1058;</button>
+  </div>
+</div>
 <header>
   <div class="fp-brand">
     <div class="fp-logo-box">☢</div>
@@ -363,7 +432,7 @@
   <button onclick="tab('tracker',this)"><span>&#128373;&#65039;</span>Трекер</button>
 </nav>
 
-<script src="/static/app.js?v=4"></script>
+<script src="/static/app.js?v=rusty_pin_direct1"></script>
 <script>
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('/sw.js').catch(()=>{});
@@ -375,8 +444,68 @@ if ('serviceWorker' in navigator) {
 }
 </script>
 
-<script src="/static/rustmaps_pro.js?v=19"></script>
+<script src="/static/rustmaps_pro.js?v=23"></script>
+
+<script>
+window.doLogin = async function(){
+  const pin = (document.getElementById('loginPin')?.value || '').trim();
+  const sid = (document.getElementById('loginSid')?.value || '').trim();
+  const st = document.getElementById('loginErr') || document.getElementById('loginStatus');
+  if(!pin){ if(st) st.innerText = '??????? ???'; return; }
+  if(st) st.innerText = '????...';
+  try {
+    const r = await fetch('/api/auth/pin', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sid, pin })
+    });
+    const j = await r.json();
+    if(j && j.ok && j.token){
+      localStorage.setItem('sachelko_tok', j.token);
+      if(j.sid) localStorage.setItem('sachelko_pc_sid', j.sid);
+      localStorage.setItem('sachelko_pc_pin', pin);
+      if(window.pywebview && window.pywebview.api && window.pywebview.api.set_token){
+        window.pywebview.api.set_token(j.token);
+      }
+      location.reload();
+    } else {
+      if(st) st.innerText = '?? ' + ((j && j.err) || '???????? ???');
+    }
+  } catch(e) {
+    if(st) st.innerText = '?????? ????: ' + e;
+  }
+};
+</script>
+
+<style>#sachelkoGuideModal{display:none;position:fixed;inset:0;z-index:99999;background:rgba(8,10,15,.82);backdrop-filter:blur(5px);align-items:center;justify-content:center;padding:16px}.sg-card{width:100%;max-width:460px;background:#151821;border:1px solid #4c281c;border-top:2px solid #ff5722;border-radius:14px;padding:20px;color:#f3f4f6;font-family:sans-serif}.sg-step{background:#11131a;border-left:3px solid #ff5722;border-radius:8px;padding:10px;margin:10px 0;font-size:13px}.sg-btn{margin-top:8px;padding:7px 14px;border-radius:8px;border:1px solid #ff5722;background:rgba(255,87,34,.15);color:#ff8a65;font-weight:700;cursor:pointer}</style><div id="sachelkoGuideModal" onclick="if(event.target===this)this.style.display='none'"><div class="sg-card"><h3 style="margin:0 0 10px">? ??? ?????????? ?????? (0% ????? ????)</h3><div class="sg-step"><b>1. ????????????? ????? Steam:</b> ??????? ?? ?????? ? Rust, ????? ??????? <b>Alt + 3</b> ? ???? ??? ?????? <b>??????????</b> ? IP ?????????? ?? ???? Steam ?????????????.</div><div class="sg-step"><b>2. ??????? ?? IP:Port:</b> ???????? ??????? <b>F1</b> ? ????, ??????? <b>status</b>, ?????????? IP ? ???? ? ???? ? ??????? <b>?????????? ???????</b>.</div><div class="sg-step"><b>3. ??????????? ? ?????? ?????:</b> ??? ????? ??????????? ??????????? <b>Rust+</b> ?? ???????? (Esc ? Rust+ ? ?????????).</div><button style="width:100%;padding:10px;border:none;border-radius:8px;background:#ff5722;color:#fff;font-weight:700;cursor:pointer" onclick="document.getElementById('sachelkoGuideModal').style.display='none'">???????</button></div></div><script>setInterval(()=>{if(document.getElementById("openSgBtn"))return;const b=Array.from(document.querySelectorAll("button")).find(x=>(x.innerText||"").includes("?????????"));if(b&&b.parentElement){const d=document.createElement("div");d.style.textAlign="center";d.innerHTML='<button id="openSgBtn" type="button" class="sg-btn" onclick="document.getElementById(\'sachelkoGuideModal\').style.display=\'flex\'">? ??? ?????????? ?????? (??????????)</button>';b.parentElement.appendChild(d);}},1500);</script>
+
+<script>
+(function(){
+  function cleanSafeUI(){
+    // ?????? ?????? ?????? Rust+ Bridge, ??????? ????????? ???? ?????? ?? ????
+    document.querySelectorAll('button').forEach(b => {
+      const t = (b.innerText || '').toUpperCase();
+      if(t.includes('????????? ??? RUST+')){
+        b.style.display = 'none';
+      }
+      if(t.includes('????????? ?????? RUST+')){
+        b.innerText = '?? ????????? ?????? (IP:PORT)';
+      }
+    });
+    // ??????? ???????? ?????? "????????? ???? ???????? Rust+ ?? ??..."
+    document.querySelectorAll('*').forEach(el => {
+      if(el.children.length === 0 && (el.innerText || '').includes('????????? ???? ???????? Rust+')){
+        el.innerText = '? ?????????? ????? (Steam A2S_INFO ? 0% ????? ????)';
+        el.style.color = '#4ade80';
+      }
+    });
+  }
+  setTimeout(cleanSafeUI, 300);
+  setInterval(cleanSafeUI, 1500);
+})();
+</script>
+
 </body>
 </html>
-<script src="/static/rustmaps_pro.js?v=19"></script>
-<script src="/static/tracker_pro.js?v=3"></script>
+<script src="/static/rustmaps_pro.js?v=23"></script>
+

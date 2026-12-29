@@ -1,0 +1,15 @@
+{
+  "name": "РОССИЯ #1 | КЛАССИКА | ДЛЯ НОВИЧКОВ",
+  "players": 42,
+  "max": 200,
+  "size": 4250,
+  "members": [
+    {
+      "name": "яна мефедроне",
+      "online": true,
+      "alive": true,
+      "grid": "AB21"
+    }
+  ],
+  "events": []
+}

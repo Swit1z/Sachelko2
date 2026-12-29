@@ -1,0 +1,883 @@
+﻿import os
+import io
+import re
+import json
+import base64
+import asyncio
+import http.client
+import urllib.request
+import urllib.parse
+from datetime import datetime, timezone
+from flask import Flask, request, jsonify, Response, render_template
+from PIL import Image, ImageDraw
+from rust_logic import (
+    load_j, save_j, make_sock, run_coro, get_grid,
+    solve_rustbreeder_api, check_steam_profile,
+    generate_map_bytes, get_fallback_online, get_active_server
+)
+
+app = Flask(__name__)
+
+ALIASES = {
+    "шмлг": "ammo.rocket.mlrs", "млрс": "ammo.rocket.mlrs", "сомги": "smg.2", "смг": "smg.2",
+    "калаш": "rifle.ak", "ак": "rifle.ak", "берда": "rifle.semiauto", "пешка": "pistol.semiauto",
+    "болт": "rifle.bolt", "лрка": "rifle.lr300", "дб": "shotgun.double", "сишка": "explosive.timed",
+    "с4": "explosive.timed", "сачель": "explosive.satchel", "разрыв": "ammo.rifle.explosive",
+    "гаражка": "wall.frame.garagedoor", "шкаф": "cupboard.tool", "турель": "autoturret",
+    "самка": "samsite", "бур": "jackhammer", "шестерня": "gears", "микруха": "techparts",
+    "шприц": "syringe.medical", "хазмат": "hazmatsuit", "аккум": "large.rechargable.battery", "ветряк": "generator.wind.scrap"
+}
+
+BOX_MAP = {
+    1248356124: "c4", -742865266: "rocket", -1841918730: "satchel", -1321651331: "explo",
+    1840822026: "bean", -1581843485: "sulfur", -1157596551: "sulfur_ore", -265876753: "gunpowder",
+    69511070: "metal", 317398316: "hqm", -932201673: "scrap"
+}
+
+ICON_PNG_B64 = "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAAARUlEQVR4nO3BMQEAAADCoPVPbQ0PoAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHgZ8AAB9J2s4wAAAABJRU5ErkJggg=="
+
+@app.route("/")
+def index():
+    return render_template("index.html")
+
+@app.route("/icon.png")
+def icon_png():
+    return Response(base64.b64decode(ICON_PNG_B64), mimetype="image/png")
+
+
+@app.route("/api/servers", methods=["GET", "POST"])
+def api_servers():
+    srv_db = load_j("servers.json", {"active": "", "list": {}})
+    if not srv_db.get("list") and os.path.exists("server_pair.json"):
+        sp = load_j("server_pair.json", {})
+        if sp:
+            sid = str(sp.get("id") or "default")
+            srv_db["list"][sid] = sp
+            srv_db["active"] = sid
+            save_j("servers.json", srv_db)
+
+    if request.method == "POST":
+        body = request.get_json(force=True)
+        act = body.get("act")
+        sid = str(body.get("id", ""))
+        if act == "select" and sid in srv_db["list"]:
+            srv_db["active"] = sid
+            save_j("servers.json", srv_db)
+            save_j("server_pair.json", srv_db["list"][sid])
+        elif act == "delete" and sid in srv_db["list"]:
+            del srv_db["list"][sid]
+            if srv_db["active"] == sid:
+                srv_db["active"] = next(iter(srv_db["list"]), "")
+                if srv_db["active"]:
+                    save_j("server_pair.json", srv_db["list"][srv_db["active"]])
+            save_j("servers.json", srv_db)
+
+    items = [{"id": k, "name": v.get("name") or k} for k, v in srv_db.get("list", {}).items()]
+    return jsonify({"ok": True, "active": srv_db.get("active", ""), "servers": items})
+@app.route("/api/server")
+def api_server():
+    sp = get_active_server()
+    sid = re.sub(r"[^a-zA-Z0-9_-]", "_", str(sp.get("id") or "default"))
+    cache_file = f"live_{sid}.json"
+
+    async def fetch():
+        s = make_sock()
+        await asyncio.wait_for(s.connect(), timeout=6.0)
+        info = await s.get_info()
+        if not hasattr(info, "players") or info.players is None:
+            raise RuntimeError(f"Релей вернул ошибку: {info}")
+        players = int(info.players or 0)
+        max_p = int(getattr(info, "max_players", None) or 800)
+        msize = int(getattr(info, "size", None) or 4200)
+        members, evs = [], []
+        try:
+            tm = await s.get_team_info()
+            for m in (tm.members if hasattr(tm, "members") and isinstance(tm.members, list) else []):
+                members.append({"name": getattr(m, "name", "Игрок"), "online": bool(getattr(m, "is_online", False)), "alive": bool(getattr(m, "is_alive", False)), "grid": get_grid(getattr(m, "x", 0), getattr(m, "y", 0), msize)})
+        except Exception:
+            pass
+        try:
+            markers = await s.get_markers()
+            if isinstance(markers, list):
+                for mk in markers:
+                    tp = getattr(mk.type, "name", str(mk.type))
+                    if tp not in ("3", "VendingMachine", "Player"):
+                        evs.append({"type": tp, "grid": get_grid(mk.x, mk.y, msize)})
+        except Exception:
+            pass
+        await s.disconnect()
+        res = {"name": sp.get("name", "Rust Server"), "players": players, "max": max_p, "size": msize, "members": members, "events": evs}
+        save_j(cache_file, res)
+        return res
+
+    try:
+        return jsonify({"ok": True, "data": run_coro(fetch())})
+    except Exception:
+        cached = load_j(cache_file, None)
+        if cached:
+            return jsonify({"ok": True, "data": cached})
+        fb = get_fallback_online()
+        if fb:
+            fb["members"] = []
+            fb["events"] = []
+            return jsonify({"ok": True, "data": fb})
+        return jsonify({"ok": False, "err": "Релей Rust+ временно перегружен, попробуйте через 5 сек."})
+
+def download_rustmap_page(page_url, bg_path, sz_default=4200):
+    sz_found = sz_default
+    for target in (page_url.replace("https://rustmaps.com/map/", "https://rustmaps.com"), page_url):
+        try:
+            req = urllib.request.Request(target, headers={"User-Agent": "Mozilla/5.0", "Accept": "application/json,text/html"})
+            txt = urllib.request.urlopen(req, timeout=8).read().decode("utf-8", errors="ignore")
+            m_sz = re.search(r'"size"\s*:\s*(\d{4})|Size\s+(\d{4})', txt)
+            if m_sz:
+                sz_found = int(m_sz.group(1) or m_sz.group(2))
+            img_urls = re.findall(r"https://content\.rustmaps\.com/maps/[^\"'\s>\\]+", txt)
+            for u in img_urls:
+                for cand in (u.replace("thumbnail.webp", "map_icons.png").replace("thumbnail.png", "map_icons.png"), u):
+                    try:
+                        raw = urllib.request.urlopen(urllib.request.Request(cand, headers={"User-Agent": "Mozilla/5.0"}), timeout=8).read()
+                        if len(raw) > 5000:
+                            Image.open(io.BytesIO(raw)).convert("RGB").save(bg_path, format="JPEG", quality=88)
+                            return True, sz_found
+                    except Exception:
+                        continue
+        except Exception:
+            continue
+    return False, sz_found
+
+def auto_fetch_rustmap(srv_name, sz_hint, bg_path, meta_path):
+    try:
+        latin_words = re.findall(r"[A-Za-z0-9#\-]{3,}", srv_name or "")
+        queries = [" ".join(latin_words[:3]), latin_words[0]] if latin_words else []
+        for q in dict.fromkeys([x for x in queries if x]):
+            try:
+                rm_srv = f"https://rustmaps.com{urllib.parse.quote(q)}"
+                txt = urllib.request.urlopen(urllib.request.Request(rm_srv, headers={"User-Agent": "Mozilla/5.0"}), timeout=6).read().decode("utf-8", errors="ignore")
+                m_id = re.search(r'"mapId"\s*:\s*"([a-f0-9]{32}|\d{4}_\d+)"', txt)
+                if m_id:
+                    page_url = f"https://rustmaps.com/map/{m_id.group(1)}"
+                    ok, det_sz = download_rustmap_page(page_url, bg_path, sz_hint)
+                    save_j(meta_path, {"size": det_sz, "url": page_url})
+                    return ok, det_sz, page_url
+            except Exception:
+                continue
+        return False, sz_hint, ""
+    except Exception:
+        return False, sz_hint, ""
+
+@app.route("/api/set_rustmap", methods=["POST"])
+def api_set_rustmap():
+    sp = get_active_server()
+    sid = re.sub(r"[^a-zA-Z0-9_-]", "_", str(sp.get("id") or "default"))
+    bg_path = f"static/map_{sid}.jpg"
+    meta_path = f"map_meta_{sid}.json"
+    body = request.get_json(force=True)
+    raw = str(body.get("url", "")).strip()
+    m = re.search(r"rustmaps\.com/map/([a-zA-Z0-9_-]+)", raw)
+    if not m:
+        return jsonify({"ok": False, "err": "Укажите ссылку вида https://rustmaps.com/map/..."})
+    map_slug = m.group(1)
+    page_url = f"https://rustmaps.com/map/{map_slug}"
+    saved, det_sz = download_rustmap_page(page_url, bg_path, 4200)
+    save_j(meta_path, {"size": det_sz, "url": page_url})
+    if saved:
+        return jsonify({"ok": True, "msg": f"Карта загружена и привязана к {sp.get('name', 'серверу')}!"})
+    return jsonify({"ok": False, "err": "Ссылка сохранена за сервером! Если CDN закрыт, нажмите на RustMaps 'Download map image -> Full Map' и вставьте Ctrl+V."})
+
+
+
+
+@app.route("/api/upload_map", methods=["POST"])
+def api_upload_map():
+    sp = get_active_server()
+    sid = re.sub(r"[^a-zA-Z0-9_-]", "_", str(sp.get("id") or "default"))
+    bg_path = f"static/map_{sid}.jpg"
+    body = request.get_json(force=True)
+    b64 = str(body.get("img", ""))
+    sz = int(body.get("size") or 4200)
+    if "," in b64:
+        b64 = b64.split(",", 1)[1]
+    try:
+        raw = base64.b64decode(b64)
+        Image.open(io.BytesIO(raw)).convert("RGB").save(bg_path, format="JPEG", quality=88)
+        save_j(f"map_meta_{sid}.json", {"size": sz, "seed": "custom", "url": ""})
+        return jsonify({"ok": True, "msg": f"Карта сохранена для {sp.get('name', 'сервера')}!"})
+    except Exception as e:
+        return jsonify({"ok": False, "err": str(e)})
+
+@app.route("/api/map_data")
+def api_map_data():
+    intel = load_j("intel.json", {"targets": [], "enemies": []})
+    sp = get_active_server()
+    sid = re.sub(r"[^a-zA-Z0-9_-]", "_", str(sp.get("id") or "default"))
+    bg_path = f"static/map_{sid}.jpg"
+    meta_path = f"map_meta_{sid}.json"
+    meta = load_j(meta_path, {})
+
+    async def fetch():
+        s = make_sock()
+        await asyncio.wait_for(s.connect(), timeout=6.0)
+        info = await s.get_info()
+        msize = int(meta.get("size") or getattr(info, "size", None) or 4200)
+        tm = await s.get_team_info()
+        markers = await s.get_markers()
+        rmap = None
+        try:
+            rmap = await asyncio.wait_for(s.get_map(add_icons=True, add_events=True, add_vending_machines=True), timeout=8.0)
+        except Exception:
+            pass
+        await s.disconnect()
+
+        det_url = meta.get("url", "")
+        if isinstance(rmap, Image.Image):
+            img = rmap.convert("RGB").resize((600, 600), Image.Resampling.LANCZOS)
+            img.save(bg_path, format="JPEG", quality=88)
+        elif getattr(rmap, "jpg_image", None):
+            img = rmap.jpg_image.convert("RGB").resize((600, 600), Image.Resampling.LANCZOS)
+            img.save(bg_path, format="JPEG", quality=88)
+        elif isinstance(rmap, bytes):
+            img = Image.open(io.BytesIO(rmap)).convert("RGB").resize((600, 600), Image.Resampling.LANCZOS)
+            img.save(bg_path, format="JPEG", quality=88)
+        else:
+            if not det_url or not os.path.exists(bg_path):
+                q_hint = f"{sp.get('ip', '')} {sp.get('name', '')}".strip()
+                _, det_sz, found_url = auto_fetch_rustmap(q_hint, msize, bg_path, meta_path)
+                if det_sz:
+                    msize = det_sz
+                if found_url:
+                    det_url = found_url
+            if os.path.exists(bg_path):
+                img = Image.open(bg_path).convert("RGB").resize((600, 600), Image.Resampling.LANCZOS)
+            else:
+                img = Image.new("RGB", (600, 600), (20, 27, 33))
+                d = ImageDraw.Draw(img)
+                cells = int(msize // 146.3)
+                step = 600 / cells
+                for i in range(cells + 1):
+                    p = int(i * step)
+                    d.line([(p, 0), (p, 600)], fill=(42, 54, 64), width=1)
+                    d.line([(0, p), (600, p)], fill=(42, 54, 64), width=1)
+                    if i < cells:
+                        lbl = chr(65 + i) if i < 26 else f"A{chr(65 + i - 26)}"
+                        d.text((p + 3, 2), f"{lbl}0", fill=(110, 130, 145))
+                        d.text((2, p + 3), f"A{i}", fill=(110, 130, 145))
+
+        buf = io.BytesIO()
+        img.save(buf, format="JPEG", quality=85)
+        b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+
+        def norm_xy(x, y):
+            x, y = float(x or 0), float(y or 0)
+            if x < 0 or y < 0:
+                x, y = x + msize / 2, y + msize / 2
+            return round(max(0.02, min(0.98, x / msize)), 4), round(max(0.02, min(0.98, 1.0 - y / msize)), 4)
+
+        team = []
+        for m in (tm.members if hasattr(tm, "members") and isinstance(tm.members, list) else []):
+            nx, ny = norm_xy(getattr(m, "x", 0), getattr(m, "y", 0))
+            team.append({"name": getattr(m, "name", "Игрок")[:12], "on": bool(getattr(m, "is_online", False)), "nx": nx, "ny": ny, "grid": get_grid(getattr(m, "x", 0), getattr(m, "y", 0), msize)})
+
+        evs = []
+        for mk in (markers if isinstance(markers, list) else []):
+            tp = getattr(mk.type, "name", str(mk.type))
+            if tp in ("CH47", "CargoShip", "Crate", "PatrolHelicopter", "Explosion"):
+                nx, ny = norm_xy(mk.x, mk.y)
+                evs.append({"type": tp, "nx": nx, "ny": ny, "grid": get_grid(mk.x, mk.y, msize)})
+
+        return {"srv": sp.get("name", "Сервер"), "url": det_url, "img": b64, "size": msize, "team": team, "events": evs, "targets": intel.get("targets", [])}
+
+    try:
+        return jsonify({"ok": True, "data": run_coro(fetch())})
+    except Exception as e:
+        return jsonify({"ok": False, "err": str(e)})
+
+
+@app.route("/api/smart", methods=["GET", "POST"])
+def api_smart():
+    smart = load_j("smart.json", {"switches": [], "monitors": []})
+    if request.method == "POST":
+        body = request.get_json(force=True)
+        if body.get("act") == "add_sw" and str(body.get("id", "")).isdigit():
+            smart.setdefault("switches", []).append({"id": int(body["id"]), "name": str(body.get("name", "Свитч")).strip()})
+            save_j("smart.json", smart)
+        elif body.get("act") == "add_mon" and str(body.get("id", "")).isdigit():
+            smart.setdefault("monitors", []).append({"id": int(body["id"]), "name": str(body.get("name", "Ящик")).strip()})
+            save_j("smart.json", smart)
+        return jsonify({"ok": True})
+
+    async def fetch():
+        sw_out, tcs = [], []
+        loot = {k: 0 for k in ("c4", "rocket", "satchel", "explo", "bean", "sulfur", "sulfur_ore", "gunpowder", "metal", "hqm", "scrap")}
+        s = make_sock(); await asyncio.wait_for(s.connect(), timeout=5.0)
+        for sw in smart.get("switches", []):
+            try:
+                inf = await s.get_entity_info(sw.get("id"))
+                val = getattr(getattr(inf, "payload", None), "value", getattr(inf, "value", None))
+                st = "on" if val is True else ("off" if val is False else "err")
+            except Exception: st = "err"
+            sw_out.append({"id": sw.get("id"), "name": sw.get("name"), "state": st})
+        for mon in smart.get("monitors", []):
+            try:
+                inf = await s.get_entity_info(mon.get("id")); pl = getattr(inf, "payload", inf)
+                exp = getattr(pl, "protection_expiry", 0)
+                if exp and exp != 0:
+                    rem = max(0, int(exp - datetime.now(timezone.utc).timestamp()))
+                    tcs.append(f"{mon.get('name')}: {rem//3600} ч. {(rem%3600)//60} мин.")
+                for it in (getattr(pl, "items", None) or []):
+                    k = BOX_MAP.get(getattr(it, "item_id", getattr(it, "itemId", 0)))
+                    if k: loot[k] += getattr(it, "quantity", 0)
+            except Exception: pass
+        await s.disconnect()
+        return {"switches": sw_out, "loot": loot, "tcs": tcs}
+    try: return jsonify({"ok": True, "data": run_coro(fetch())})
+    except Exception as e: return jsonify({"ok": False, "err": str(e)})
+
+@app.route("/api/switch", methods=["POST"])
+def api_switch():
+    body = request.get_json(force=True)
+    eid, turn_on = int(body.get("id", 0)), bool(body.get("on", True))
+    async def toggle():
+        s = make_sock(); await asyncio.wait_for(s.connect(), timeout=5.0)
+        await (s.turn_on_smart_switch(eid) if turn_on else s.turn_off_smart_switch(eid))
+        await s.disconnect()
+    try: run_coro(toggle()); return jsonify({"ok": True})
+    except Exception as e: return jsonify({"ok": False, "err": str(e)})
+@app.route("/api/genes", methods=["POST"])
+def api_genes():
+    from itertools import combinations
+    from screen_scanner import cross_genes, score_genotype
+    data = request.get_json(force=True, silent=True) or {}
+    raw = str(data.get("seeds", "")).upper()
+    clones = []
+    for m in re.findall(r"[GYHWX]{6}", raw):
+        if m not in clones:
+            clones.append(m)
+    if not clones:
+        return jsonify({"ok": True, "msg": "Введите хотя бы 1–2 генотипа по 6 букв (например: GGGYYW, HHYYGG).", "steps": []})
+
+    best_child = max(clones, key=score_genotype)
+    best_parents = [best_child]
+    best_sc = score_genotype(best_child)
+
+    for k in range(2, min(5, len(clones) + 1)):
+        for comb in combinations(clones, k):
+            child = cross_genes(comb)
+            sc = score_genotype(child)
+            if sc > best_sc:
+                best_sc = sc
+                best_child = child
+                best_parents = list(comb)
+
+    grid = [""] * 9
+    grid[4] = best_parents[0]
+    around = [1, 3, 5, 7]
+    for idx, p in enumerate(best_parents[1:5]):
+        grid[around[idx]] = p
+
+    msg = (
+        f"✅ Лучший итоговый ген: {best_child} (очков: {best_sc}/18)\n"
+        f"🌱 Скрестить ({len(best_parents)} шт.): {' + '.join(best_parents)}\n"
+        f"📐 Схема посадки в грядку 3×3 показана ниже (по центру — главный клон):"
+    ) if len(best_parents) > 1 else f"🧬 Лучший из введённых: {best_child} ({best_sc}/18). Добавьте больше разных клонов для скрещивания."
+
+    return jsonify({"ok": True, "msg": msg, "steps": [{"grid": grid}]})
+
+@app.route("/api/genes/scanned")
+def api_genes_scanned():
+    return jsonify({"ok": True, "data": load_j("genes.json", {"clones": [], "best_child": "", "parents": []})})
+
+@app.route("/api/genes/reset", methods=["POST"])
+def api_genes_reset():
+    from screen_scanner import reset_rust_genes
+    reset_rust_genes()
+    return jsonify({"ok": True})
+
+
+
+@app.route("/api/farm", methods=["GET", "POST"])
+def api_farm():
+    data = load_j("farm.json", {})
+    if request.method == "POST":
+        body = request.get_json(force=True)
+        if body.get("act") == "clear": data = {}
+        else:
+            name = str(body.get("name") or "Игрок").strip()[:24]
+            uid = f"web_{name.lower()}"
+            data.setdefault(uid, {"name": name, "sulfur": 0, "metal": 0, "hqm": 0, "scrap": 0})
+            data[uid]["name"] = name
+            for k in ("sulfur", "metal", "hqm", "scrap"): data[uid][k] += max(0, int(body.get(k) or 0))
+        save_j("farm.json", data)
+    users = sorted(data.values(), key=lambda x: x.get("sulfur", 0) + x.get("scrap", 0) * 5, reverse=True)
+    tot = {k: sum(u.get(k, 0) for u in users) for k in ("sulfur", "metal", "hqm", "scrap")}
+    return jsonify({"ok": True, "tot": tot, "users": users})
+
+@app.route("/api/intel", methods=["GET", "POST"])
+def api_intel():
+    data = load_j("intel.json", {"targets": [], "enemies": []})
+    if request.method == "POST":
+        body = request.get_json(force=True); act = body.get("act")
+        if act == "add_target":
+            data.setdefault("targets", []).append({"sq": str(body.get("sq", "")).strip().upper(), "owners": str(body.get("owners", "")).strip(), "cost": str(body.get("cost", "")).strip(), "note": str(body.get("note", "")).strip()})
+            save_j("intel.json", data)
+        elif act == "add_enemy":
+            sid = "".join(c for c in str(body.get("sid", "")) if c.isdigit())
+            if len(sid) >= 15 and not any(x["sid"] == sid for x in data.get("enemies", [])):
+                data.setdefault("enemies", []).append({"sid": sid, "name": sid, "tag": str(body.get("tag", "")).strip()})
+                save_j("intel.json", data)
+        elif act == "check":
+            for en in data.get("enemies", []): en["name"], en["code"], en["status"] = check_steam_profile(en["sid"])
+            save_j("intel.json", data)
+    return jsonify(data)
+
+@app.route("/api/items")
+def api_items():
+    q = ALIASES.get(request.args.get("q", "").strip().lower(), request.args.get("q", "").strip().lower())
+    db = load_j("items.json", {}); res = []
+    for k, v in db.items():
+        nm = str(v.get("name", ""))
+        if nm.startswith("<") or "built-in" in nm.lower() or k in ("builtins", "none", "true", "false"): continue
+        if not q or q in nm.lower() or q in str(v.get("en", "")).lower() or q in k.lower():
+            res.append(v)
+            if len(res) >= 25: break
+    return jsonify({"total": len(db), "items": res})
+
+@app.route("/api/price")
+def api_price():
+    q = ALIASES.get(request.args.get("q", "").strip().lower(), request.args.get("q", "").strip().lower())
+    db = load_j("items.json", {})
+    found = next((v for k, v in db.items() if q == k.lower() or q in str(v.get("name", "")).lower() or q in str(v.get("en", "")).lower()), None)
+    if not found:
+        return jsonify({"ok": False, "msg": "Предмет не найден в базе items.json"})
+    pl = 25
+    try:
+        async def gp():
+            s = make_sock()
+            await asyncio.wait_for(s.connect(), timeout=4.0)
+            i = await s.get_info()
+            await s.disconnect()
+            return int(i.players)
+        pl = run_coro(gp())
+    except Exception:
+        pass
+    mult = 0.75 if pl < 25 else (1.0 if pl <= 60 else 1.3)
+    cat = found.get("cat", "")
+    base_s = 450 if "Взрыв" in cat else (260 if "Оруж" in cat else (220 if "Строит" in cat else (35 if "Компон" in cat else 90)))
+    return jsonify({
+        "ok": True,
+        "name": found.get("name"),
+        "players": pl,
+        "scrap": max(5, int(round((base_s * mult) / 5.0) * 5)),
+        "sulfur": max(10, int(round((base_s * 2.4 * mult) / 10.0) * 10))
+    })
+
+@app.route("/api/ai", methods=["POST"])
+def api_ai():
+    q = request.get_json(force=True).get("q", "").strip()
+    if not q:
+        return jsonify({"ok": False, "ans": "Введите вопрос для ИИ."})
+    try:
+        conn = http.client.HTTPSConnection("text.pollinations.ai", timeout=20)
+        payload = json.dumps({
+            "messages": [
+                {"role": "system", "content": "Ты тактический помощник клана в Rust (x2). Отвечай кратко и по делу на русском."},
+                {"role": "user", "content": q}
+            ]
+        })
+        conn.request("POST", "/", body=payload, headers={"Content-Type": "application/json", "User-Agent": "Mozilla/5.0"})
+        resp = conn.getresponse()
+        raw = resp.read().decode("utf-8", errors="ignore").strip()
+        if resp.status in (402, 429):
+            wait_sec = resp.getheader("Retry-After") or "45"
+            return jsonify({"ok": False, "ans": f"⏳ Лимит бесплатного ИИ (1 запрос в 45 сек). Повторите через {wait_sec} сек."})
+        if resp.status != 200 or not raw:
+            raise ValueError(f"HTTP {resp.status}: {raw[:120]}")
+        return jsonify({"ok": True, "ans": raw})
+    except Exception as e:
+        return jsonify({"ok": False, "ans": f"Совет: фармите серу под рудным чаем и проверяйте врагов перед рейдом. ({e})"})
+
+@app.after_request
+def no_cache(resp):
+    resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+    return resp
+
+import threading, time
+
+CHAT_SEEN_WEB = set()
+CHAT_READY_WEB = False
+
+RUST_ITEM_IDS = {
+    -932201673: "Скрап", -1157596551: "Сера", -1581843485: "Руда серы",
+    -265876753: "Порох", 317398316: "МВК", -1982036270: "Руда МВК",
+    69511070: "Металл", -4031221: "Руда металла", -151838493: "Дерево",
+    -2099697608: "Камень", -946369541: "ТНК (Топливо)", 1568388703: "Дизель",
+    -1779183908: "Ткань", 1381010055: "Кожа", 1719978075: "Жир",
+    1545779598: "АК-47 (Калаш)", -1812555177: "LR-300", 1318558775: "MP5",
+    -1758372725: "Томпсон", 1796682209: "Берданка (SAR)", -765183617: "СМГ",
+    -904863145: "Болтовка", 1588298435: "L96", -778367295: "M249",
+    28201841: "M39", 1953903201: "Питон", 1373971859: "Револьвер",
+    818877484: "П250 (P2)", 795371088: "Помпа", -1367281941: "Двустволка",
+    -41440462: "Спас-12", 442886268: "Ракетница", 1443579727: "Лук",
+    -1211166256: "Патроны 5.56", 1712070256: "Разрывные 5.56",
+    785728077: "Пистолетные 9мм", -1685290200: "Картечь 12к",
+    1248356124: "C4 (Сишка)", -742865266: "Ракета", -1841918730: "Сачель",
+    1840822026: "Бобовка", -1843426638: "Скоростная ракета",
+    1110385766: "МВК маска", -194953424: "МВК нагрудник",
+    1850456855: "Дорожный килт", 1266491000: "Дорожный нагрудник",
+    -803263829: "Кофейный шлем", -139037392: "Хазмат (Антирад)",
+    1079279582: "Медицинский шприц", 254522515: "Большая аптечка",
+    -2072273936: "Бинт", -132516482: "Гаражная дверь",
+    1390353317: "МВК дверь", -1488398114: "Железная дверь",
+    -1667224349: "Оконная решетка МВК", -1565095136: "Автотурель",
+    -2130280721: "ПВО (SAM Site)", 1523195708: "Бур (Jackhammer)",
+    1104520648: "Бензопила", -1262185308: "Микросхема (Tech Trash)",
+    634478325: "Камера (CCTV)", -1994909036: "Ноутбук (Targeting Computer)",
+    95950017: "Труба", -1021495308: "Пружина", 479143914: "Шестеренка",
+    1199391518: "Корпус СМГ", -1273339005: "Корпус винтовки",
+    573926264: "Корпус полуавтомата", -1891386600: "Ледоруб",
+    -1252059217: "Топор", 1488979457: "Кирка", -1966748496: "Железный топор",
+    -1302129395: "Железная кирка", 1525520776: "План постройки",
+    200773292: "Киянка", 1540934679: "Ящик (Большой)",
+    833533164: "Шкаф (TC)", -1878475007: "Печка", 609049394: "Аккумулятор (Большой)",
+    -1819233322: "Ветряк", 204391461: "Солнечная панель",
+    1556365900: "Чай рудный (Pure Ore)", -1709878924: "Чай скрап (Pure Scrap)",
+    1335895951: "Чай ХП (Pure Max Health)", -1580059655: "Зеленая карта",
+    -1880870149: "Синяя карта", 37122747: "Красная карта"
+}
+
+SHOP_ALIASES = {
+    "калаш": "ак-47", "ак": "ак-47", "ak": "ак-47",
+    "гаражка": "гаражная дверь", "мвк дверь": "мвк дверь", "дверь": "дверь",
+    "сишка": "c4", "с4": "c4", "взрывчатка": "c4",
+    "томик": "томпсон", "берда": "берданка", "болт": "болтовка",
+    "хазик": "хазмат", "антирад": "хазмат", "шприц": "шприц",
+    "микруха": "микросхема", "микросхемы": "микросхема",
+    "тнк": "тнк", "топливо": "тнк", "дизель": "дизель",
+    "карта": "карта", "синяя": "синяя карта", "красная": "красная карта", "зеленая": "зеленая карта"
+}
+
+def resolve_item_name(iid, db):
+    iid = int(iid)
+    if iid in RUST_ITEM_IDS:
+        return RUST_ITEM_IDS[iid]
+    for k, v in db.items():
+        if str(v.get("id")) == str(iid) or str(k) == str(iid):
+            return v.get("name", str(iid))
+    return f"Предмет #{iid}"
+
+async def search_map_shops(query_text):
+    raw_q = query_text.strip().lower()
+    q = SHOP_ALIASES.get(raw_q, ALIASES.get(raw_q, raw_q))
+    show_all = q in ("все", "all", "*")
+    db = load_j("items.json", {})
+
+    s = make_sock()
+    await asyncio.wait_for(s.connect(), timeout=6.0)
+    inf = await s.get_info()
+    msize = int(getattr(inf, "size", None) or 4200)
+    markers = await s.get_markers()
+    await s.disconnect()
+
+    found = []
+    for mk in (markers if isinstance(markers, list) else []):
+        if not getattr(mk, "sell_orders", None):
+            continue
+
+
+        shop_name = getattr(mk, "name", "Магазин") or "Магазин"
+        grid = get_grid(getattr(mk, "x", 0), getattr(mk, "y", 0), msize)
+        x, y = float(getattr(mk, "x", 0) or 0), float(getattr(mk, "y", 0) or 0)
+        if x < 0 or y < 0:
+            x, y = x + msize / 2, y + msize / 2
+        nx = round(max(0.02, min(0.98, x / msize)), 4)
+        ny = round(max(0.02, min(0.98, 1.0 - y / msize)), 4)
+
+        for order in (getattr(mk, "sell_orders", None) or []):
+            stock = int(getattr(order, "amount_in_stock", 0))
+            if stock <= 0:
+                continue
+            iid = int(getattr(order, "item_id", 0))
+            iname = resolve_item_name(iid, db)
+            if show_all or (q and q in iname.lower()):
+                cid = int(getattr(order, "currency_id", 0))
+                cname = resolve_item_name(cid, db)
+                qty = int(getattr(order, "quantity", 1))
+                cost = int(getattr(order, "cost_per_item", 0))
+                bp = " (Чертеж)" if getattr(order, "item_is_blueprint", False) else ""
+                found.append({
+                    "grid": grid,
+                    "shop": shop_name[:22],
+                    "item": f"{iname}{bp} x{qty}",
+                    "price": f"{cost} {cname}",
+                    "stock": stock,
+                    "nx": nx,
+                    "ny": ny
+                })
+    return found
+
+
+@app.route("/api/shop")
+def api_shop():
+    q = request.args.get("q", "").strip()
+    if not q:
+        return jsonify({"ok": False, "err": "Введите название предмета"})
+    try:
+        items = run_coro(search_map_shops(q))
+        return jsonify({"ok": True, "items": items})
+    except Exception as e:
+        return jsonify({"ok": False, "err": str(e)})
+
+@app.route("/api/stash")
+def api_stash():
+    return jsonify({"ok": True, "data": load_j("stash.json", {})})
+
+import threading, time
+
+SEEN_EVENTS_WEB = set()
+EVENTS_READY_WEB = False
+
+EVENT_NAMES_RU = {
+    "CargoShipMarker": "🚢 КАРГО (Грузовой корабль)",
+    "CargoShip": "🚢 КАРГО (Грузовой корабль)",
+    "PatrolHelicopterMarker": "🚁 ПАТРУЛЬНЫЙ ВЕРТОЛЁТ",
+    "PatrolHelicopter": "🚁 ПАТРУЛЬНЫЙ ВЕРТОЛЁТ",
+    "ChinookMarker": "🪖 ЧИНУК (CH47 с крейтом)",
+    "CH47": "🪖 ЧИНУК (CH47 с крейтом)",
+    "CrateMarker": "✈️ АИРДРОП / ЗАКРЫТЫЙ ЯЩИК",
+    "Crate": "✈️ АИРДРОП / ЗАКРЫТЫЙ ЯЩИК",
+    "ExplosionMarker": "💥 ВЗРЫВ / СБРОС ГРУЗА",
+    "Explosion": "💥 ВЗРЫВ / СБРОС ГРУЗА",
+    "TravelingVendor": "🌊 ГЛУБОКОЕ МОРЕ / БРОДЯЧИЙ ТОРГОВЕЦ",
+    "Ferry": "⛴️ ПАРОМ / ГЛУБОКОЕ МОРЕ",
+}
+
+def format_event_grid(x, y, msize):
+    sq = get_grid(x, y, msize)
+    half = msize / 2.0
+    edge = []
+    if y > half * 0.92: edge.append("Север")
+    elif y < -half * 0.92: edge.append("Юг")
+    if x < -half * 0.92: edge.append("Запад")
+    elif x > half * 0.92: edge.append("Восток")
+    return f"{sq} ({'-'.join(edge)} море)" if edge else sq
+
+SEEN_EVENTS_WEB = set()
+LAST_EVENT_SRV = ""
+
+async def check_live_events_overlay(s, msize):
+    global LAST_EVENT_SRV
+    try:
+        cur_srv = str(get_active_server().get("id", ""))
+        if cur_srv != LAST_EVENT_SRV:
+            SEEN_EVENTS_WEB.clear()
+            LAST_EVENT_SRV = cur_srv
+
+        markers = await s.get_markers()
+        if not isinstance(markers, list):
+            return
+        cur_ids = set()
+        new_alerts = []
+        for mk in markers:
+            tp = getattr(mk.type, "name", str(mk.type))
+            if "Player" in tp or "Vending" in tp:
+                continue
+            eid = f"{tp}_{getattr(mk, 'id', 0)}"
+            cur_ids.add(eid)
+            if eid not in SEEN_EVENTS_WEB:
+                title = EVENT_NAMES_RU.get(tp, f"🛰️ СОБЫТИЕ ({tp})")
+                sq = format_event_grid(getattr(mk, "x", 0), getattr(mk, "y", 0), msize)
+                new_alerts.append(f"{title} ➔ квадрат {sq}")
+
+        SEEN_EVENTS_WEB.clear()
+        SEEN_EVENTS_WEB.update(cur_ids)
+
+        if new_alerts and not load_j("mute.json", {"muted": False}).get("muted", False):
+            msg = " | ".join(new_alerts)
+            save_j("overlay_msg.json", {"ts": time.time(), "text": msg})
+    except Exception:
+        pass
+
+
+CHAT_SEEN_WEB = set()
+CHAT_READY_WEB = False
+
+def web_team_chat_loop():
+    global CHAT_READY_WEB
+    RAID_MAP = {
+        "дерев двер": "Дер. дверь: 1 C4 / 1 Ракета / 2 Сачели / 20 Разрыв. (500 серы)",
+        "желез двер": "Жел. дверь: 1 C4 / 2 Ракеты / 4 Сачели / 63 Разрыв. (1575 серы)",
+        "гараж": "Гаражка: 2 C4 / 3 Ракеты / 9 Сачелей / 150 Разрыв. (3750 серы)",
+        "мвк двер": "МВК дверь: 3 C4 / 5 Ракет / 15 Сачелей / 250 Разрыв. (6250 серы)",
+        "дерев стен": "Дер. стена: 1 C4 / 2 Ракеты / 3 Сачели / 50 Разрыв. (1250 серы)",
+        "камен": "Кам. стена: 2 C4 / 4 Ракеты / 10 Сачелей / 185 Разрыв. (4400 серы)",
+        "желез стен": "Жел. стена: 4 C4 / 8 Ракет / 23 Сачели / 400 Разрыв. (8800 серы)",
+        "мвк стен": "МВК стена: 8 C4 / 15 Ракет / 46 Сачелей / 800 Разрыв. (17600 серы)",
+        "турел": "Автотурель: 1 C4 / 4 Ракеты / 3 Скоростных (600 серы)",
+        "шкаф": "Шкаф (TC): 1 C4 / 1 Ракета / 1 Сачель / 15 Разрыв. (375 серы)"
+    }
+    while True:
+        try:
+            async def poll():
+                global CHAT_READY_WEB
+                s = make_sock()
+                await asyncio.wait_for(s.connect(), timeout=5.0)
+
+                async def reply(msg):
+                    save_j("overlay_msg.json", {"ts": time.time(), "text": msg})
+                    try:
+                        await s.send_team_message(msg)
+                    except Exception:
+                        pass
+
+                try:
+                    inf_ev = await s.get_info()
+                    await check_live_events_overlay(s, int(getattr(inf_ev, "size", None) or 4200))
+                except Exception:
+                    pass
+
+                msgs = await s.get_team_chat()
+                if isinstance(msgs, list) and msgs:
+                    if not CHAT_READY_WEB:
+                        for m in msgs:
+                            CHAT_SEEN_WEB.add(f"{getattr(m,'steam_id',0)}_{getattr(m,'time',0)}_{getattr(m,'message','')}")
+                        CHAT_READY_WEB = True
+                        print(f"💬 [WEB] Чат тимы активен! Сообщений в истории: {len(CHAT_SEEN_WEB)}")
+                    else:
+                        for m in msgs[-5:]:
+                            txt = str(getattr(m, "message", "")).strip()
+                            mid = f"{getattr(m,'steam_id',0)}_{getattr(m,'time',0)}_{txt}"
+                            if mid not in CHAT_SEEN_WEB:
+                                CHAT_SEEN_WEB.add(mid)
+                                if not txt.startswith("[BOT]") and txt.startswith("!"):
+                                    parts = txt[1:].strip().split(" ", 1)
+                                    cmd = parts[0].lower()
+                                    arg = parts[1].strip().lower() if len(parts) > 1 else ""
+                                    if cmd in ("помощь", "help", "команды", "?"):
+                                        await reply("[BOT] !ивенты, !магазин <предмет>, !онлайн, !где, !сера, !рейд <цель>, !цели, !враги, !чай, !мут")
+                                    elif cmd in ("ивенты", "события", "events"):
+                                        mks = await s.get_markers()
+                                        inf_e = await s.get_info()
+                                        msz_e = int(getattr(inf_e, "size", None) or 4200)
+                                        evs = []
+                                        for mk in (mks if isinstance(mks, list) else []):
+                                            tp = getattr(mk.type, "name", str(mk.type))
+                                            if "Player" not in tp and "Vending" not in tp:
+                                                nm = EVENT_NAMES_RU.get(tp, tp)
+                                                evs.append(f"{nm} [{format_event_grid(getattr(mk,'x',0), getattr(mk,'y',0), msz_e)}]")
+                                        await reply("[BOT] Активные ивенты: " + (", ".join(evs) if evs else "сейчас пусто"))
+                                    elif cmd in ("магазин", "маг", "shop", "купить"):
+                                        if not arg:
+                                            await reply("[BOT] Пример: !магазин калаш / !магазин гаражка / !магазин дизель")
+                                        else:
+                                            res = await search_map_shops(arg)
+                                            if not res:
+                                                await reply(f"[BOT] Товар «{arg}» не найден в магазинах или раскуплен.")
+                                            else:
+                                                top = "; ".join(f"[{r['grid']}] {r['item']} за {r['price']} (ост: {r['stock']})" for r in res[:3])
+                                                await reply(f"[BOT] Магазины ({len(res)}): {top}")
+                                    elif cmd in ("онлайн", "время", "online"):
+                                        inf = await s.get_info(); tm = await s.get_time()
+                                        ts = str(getattr(tm, "time", "00:00"))
+                                        dt = ts[:5] if ":" in ts else f"{int(float(ts)):02d}:00"
+                                        await reply(f"[BOT] Онлайн: {inf.players}/{inf.max_players} | Очередь: {inf.queued_players} | Время: {dt}")
+                                    elif cmd in ("гены", "клоны", "genes"):
+                                        from screen_scanner import scan_rust_genes
+                                        res = scan_rust_genes()
+                                        await reply(res["summary"] if res.get("ok") else res.get("err"))
+                                    elif cmd in ("скан", "scan", "ящик"):
+                                        from screen_scanner import scan_rust_loot_box
+                                        res = scan_rust_loot_box()
+                                        await reply(res["summary"] if res.get("ok") else f"[BOT] ⚠️ {res.get('err')}")
+                                    elif cmd in ("где", "тима"):
+                                        tm = await s.get_team_info(); inf = await s.get_info()
+                                        msz = int(getattr(inf, "size", None) or 4200)
+                                        arr = [f"{getattr(x,'name','Игрок')[:10]}{'' if getattr(x,'is_online',False) else '(офф)'}: {get_grid(getattr(x,'x',0),getattr(x,'y',0),msz)}" for x in (tm.members or [])]
+                                        await reply("[BOT] " + (", ".join(arr) if arr else "Тима пуста"))
+                                    elif cmd in ("сера", "ящики", "лут"):
+                                        sm = load_j("smart.json", {"monitors": []})
+                                        sul = c4 = rk = sat = 0
+                                        for mon in sm.get("monitors", []):
+                                            try:
+                                                ei = await s.get_entity_info(mon["id"]); pl = getattr(ei, "payload", ei)
+                                                for it in (getattr(pl, "items", None) or []):
+                                                    iid = getattr(it, "item_id", getattr(it, "itemId", 0)); q = getattr(it, "quantity", 0)
+                                                    if iid in (-1581843485, -1157596551): sul += q
+                                                    elif iid == -265876753: sul += q * 2
+                                                    elif iid == 1248356124: c4 += q
+                                                    elif iid == -742865266: rk += q
+                                                    elif iid == -1841918730: sat += q
+                                            except Exception: pass
+                                        await reply(f"[BOT] Сера: {sul} ({sul//2200} C4) | C4:{c4} Рак:{rk} Сач:{sat}")
+                                    elif cmd in ("рейд", "р"):
+                                        f = next((v for k, v in RAID_MAP.items() if k in arg), None)
+                                        await reply(f"[BOT] {f}" if f else "[BOT] Пишите: !рейд гаражка / камен / мвк стена / турель")
+                                    elif cmd in ("цели", "базы"):
+                                        trgs = load_j("intel.json", {"targets": []}).get("targets", [])
+                                        await reply("[BOT] Цели: " + (", ".join(f"{t.get('sq')} ({t.get('owners')}: {t.get('cost')})" for t in trgs[:5]) if trgs else "пусто"))
+                                    elif cmd in ("враги",):
+                                        ens = load_j("intel.json", {"enemies": []}).get("enemies", [])
+                                        ig = [check_steam_profile(e["sid"])[0] for e in ens if check_steam_profile(e["sid"])[1] == "ingame"]
+                                        await reply(f"[BOT] Враги в игре: {', '.join(ig)}" if ig else "[BOT] Враги оффлайн!")
+                                    elif cmd in ("чай",):
+                                        await reply("[BOT] Рудный: 32 Жел+32 Син | Скрап: 32 Жел+32 Бел | ХП: 48 Красн+16 Жел")
+                                    elif cmd in ("мут", "анмут"):
+                                        st = (cmd == "мут")
+                                        save_j("mute.json", {"muted": st})
+                                        await reply("[BOT] 🔇 Мут ВКЛ" if st else "[BOT] 🔊 Мут ВЫКЛ")
+                await s.disconnect()
+            asyncio.run(poll())
+        except Exception as e:
+            print("💬 [CHAT ERR]:", type(e).__name__, e)
+        time.sleep(3)
+@app.route("/icon_<int:size>.png")
+def app_icon_png(size):
+    import io
+    from PIL import Image, ImageDraw
+    img = Image.new("RGBA", (size, size), (14, 15, 17, 255))
+    draw = ImageDraw.Draw(img)
+    pad = int(size * 0.1)
+    draw.rectangle([pad, pad, size - pad, size - pad], fill=(206, 66, 43, 255))
+    c = size // 2
+    r_out = int(size * 0.28)
+    r_in = int(size * 0.08)
+    for ang in (30, 150, 270):
+        draw.pieslice([c - r_out, c - r_out, c + r_out, c + r_out], ang - 28, ang + 28, fill=(255, 255, 255, 255))
+    draw.ellipse([c - r_in - 4, c - r_in - 4, c + r_in + 4, c + r_in + 4], fill=(206, 66, 43, 255))
+    draw.ellipse([c - r_in, c - r_in, c + r_in, c + r_in], fill=(255, 255, 255, 255))
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    buf.seek(0)
+    from flask import send_file
+    return send_file(buf, mimetype="image/png")
+
+@app.route("/manifest.json")
+def manifest_json():
+    return jsonify({
+        "id": "/",
+        "name": "Sachelko Rust HUD",
+        "short_name": "Sachelko",
+        "description": "Тактический радар Rust+, сканер ящиков, генов и калькулятор рейда",
+        "start_url": "/",
+        "scope": "/",
+        "display": "standalone",
+        "background_color": "#0b0b0c",
+        "theme_color": "#ce422b",
+        "orientation": "portrait",
+        "icons": [
+            {"src": "/icon_192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
+            {"src": "/icon_512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"}
+        ]
+    })
+
+
+@app.route("/sw.js")
+def app_sw():
+    from flask import Response
+    js = "self.addEventListener('install', e => self.skipWaiting()); self.addEventListener('fetch', e => {});"
+    return Response(js, mimetype="application/javascript")
+if __name__ == "__main__":
+    os.makedirs("templates", exist_ok=True)
+    os.makedirs("static", exist_ok=True)
+    threading.Thread(target=web_team_chat_loop, daemon=True).start()
+    app.run(host="0.0.0.0", port=8085, threaded=True)
+

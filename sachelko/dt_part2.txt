@@ -1,0 +1,50 @@
+﻿    const tot = 360000, land = Math.max(1, tot - cWater);
+    const bBox = document.getElementById('rmBiomeStats');
+    if(bBox && (cWater + cForest + cSnow + cSand + cTundra + cJungle) > 0){
+      bBox.innerHTML = `Size: <b>${msize}</b> | Суша: <b>${Math.round(land/tot*100)}%</b><br>🌲 Лес: <b>${(cForest/land*100).toFixed(1)}%</b> • ❄️ Снег: <b>${(cSnow/land*100).toFixed(1)}%</b> • 🏜️ Пустыня: <b>${(cSand/land*100).toFixed(1)}%</b><br>🏔️ Тундра: <b>${(cTundra/land*100).toFixed(1)}%</b> • 🌴 Джунгли: <b>${(cJungle/land*100).toFixed(1)}%</b>`;
+    }
+
+    const mons = Array.isArray(mc.monuments) ? mc.monuments : [];
+    const nbRadiusPx = Math.max(16, 150 * pxPerMeter);
+    for(const mon of mons){
+      const mx = (mon.x / msize) * 600, my = (1 - mon.y / msize) * 600;
+      const mname = String(mon.name || '').replace(/_/g, ' ');
+      const isHi = (rmState.highlightMon && mname.toLowerCase().includes(rmState.highlightMon.toLowerCase()));
+      if(mapLayers.nobuild){
+        ctx.fillStyle = 'rgba(239, 68, 68, 0.25)'; ctx.strokeStyle = 'rgba(239, 68, 68, 0.85)'; ctx.lineWidth = 1.2;
+        ctx.beginPath(); ctx.arc(mx, my, nbRadiusPx, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      }
+      if((rmState.monMode === 2 || isHi) && mname){
+        ctx.font = isHi ? 'bold 12px sans-serif' : 'bold 10px sans-serif'; ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,0.95)';
+        ctx.strokeText(mname, mx + 6, my + 4); ctx.fillStyle = isHi ? '#fde047' : '#ffffff'; ctx.fillText(mname, mx + 6, my + 4);
+      }
+    }
+
+    if(mapLayers.grid){
+      const gCol = document.getElementById('rmGridColor')?.value || '255,255,255';
+      const gOp = (parseInt(document.getElementById('rmGridOp')?.value || '28', 10)) / 100;
+      const cells = Math.floor(msize / 146.3), step = 600 / cells;
+      ctx.strokeStyle = `rgba(${gCol},${gOp})`; ctx.lineWidth = 1; ctx.font = 'bold 9px monospace';
+      for(let i = 0; i <= cells; i++){
+        const p = i * step; ctx.beginPath(); ctx.moveTo(p,0); ctx.lineTo(p,600); ctx.stroke(); ctx.beginPath(); ctx.moveTo(0,p); ctx.lineTo(600,p); ctx.stroke();
+        if(i < cells){ const lbl = i<26 ? String.fromCharCode(65+i) : ('A'+String.fromCharCode(65+i-26)); ctx.fillStyle = `rgba(${gCol},${Math.min(1, gOp+0.4)})`; ctx.fillText(lbl+'0', p+2, 10); if(i>0) ctx.fillText('A'+i, 2, p+10); }
+      }
+    }
+
+    ctx.strokeStyle = '#ef4444'; ctx.lineWidth = 3; ctx.lineCap = 'round';
+    for(const st of rmState.strokes){ if(st.length<2) continue; ctx.beginPath(); ctx.moveTo(st[0].x,st[0].y); for(let i=1;i<st.length;i++) ctx.lineTo(st[i].x,st[i].y); ctx.stroke(); }
+    if(rmState.measurePts.length > 0){
+      ctx.fillStyle = '#38bdf8'; for(const p of rmState.measurePts){ ctx.beginPath(); ctx.arc(p.x,p.y,5,0,Math.PI*2); ctx.fill(); }
+      if(rmState.measurePts.length === 2){ ctx.strokeStyle='#38bdf8'; ctx.lineWidth=2; ctx.beginPath(); ctx.moveTo(rmState.measurePts[0].x,rmState.measurePts[0].y); ctx.lineTo(rmState.measurePts[1].x,rmState.measurePts[1].y); ctx.stroke(); }
+    }
+
+    ctx.font = 'bold 11px sans-serif'; ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,0.92)';
+    for(const t of (mc.targets || [])){ const pos = typeof gridToNorm === 'function' ? gridToNorm(t.sq, msize) : null; if(!pos) continue; const x = pos.nx*600, y = pos.ny*600; ctx.fillStyle = '#ff9800'; ctx.beginPath(); ctx.arc(x,y,6,0,Math.PI*2); ctx.fill(); ctx.stroke(); const txt = '🎯 ' + t.sq + ' ' + (t.owners || ''); ctx.strokeText(txt, x+9, y+4); ctx.fillStyle = '#ffcc80'; ctx.fillText(txt, x+9, y+4); }
+    for(const m of (mc.team || [])){ const x = (m.x/msize)*600, y = (1 - m.y/msize)*600; ctx.fillStyle = m.online ? '#22c55e' : '#94a3b8'; ctx.beginPath(); ctx.arc(x,y,6,0,Math.PI*2); ctx.fill(); ctx.stroke(); const txt = m.name || 'Тимейт'; ctx.strokeText(txt, x+9, y+4); ctx.fillStyle = '#ffffff'; ctx.fillText(txt, x+9, y+4); }
+    for(const ev of (mc.events || [])){ const x = (ev.x/msize)*600, y = (1 - ev.y/msize)*600; ctx.fillStyle = '#ef4444'; ctx.beginPath(); ctx.arc(x,y,7,0,Math.PI*2); ctx.fill(); ctx.stroke(); const txt = ev.label || 'Ивент'; ctx.strokeText(txt, x+9, y+4); ctx.fillStyle = '#fca5a5'; ctx.fillText(txt, x+9, y+4); }
+    ctx.restore();
+  };
+  let s = String(mc.img || '').replace(/\s+/g, '');
+  if(s && !s.startsWith('data:') && !s.startsWith('http')){ s = 'data:image/jpeg;base64,' + s; }
+  img.src = s;
+};
